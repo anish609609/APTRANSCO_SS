@@ -1,6 +1,6 @@
 /**
- * SAT-TWIN: Header & Operator Control Bar
- * Mobile & Touch Optimized
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Header & Operator Control Bar (Mobile & Touch Optimized)
  */
 
 import React, { useState } from 'react';
@@ -9,18 +9,14 @@ import {
   AlertTriangle,
   Play,
   Pause,
-  FastForward,
   Wifi,
   WifiOff,
-  Flame,
-  Radio,
   Clock,
   Layers,
   Box,
   GitBranch,
   TrendingUp,
   FileCheck2,
-  Database,
   Cpu,
   Menu,
   X,
@@ -54,7 +50,6 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Format IST time
   const istTimeStr = new Date(telemetry.timestamp).toLocaleTimeString('en-IN', {
     timeZone: 'Asia/Kolkata',
     hour12: false,
@@ -63,12 +58,15 @@ export const Header: React.FC<HeaderProps> = ({
     second: '2-digit',
   });
 
+  const activeScenario = FAULT_SCENARIOS.find((s) => s.id === telemetry.activeScenarioId);
+
   const getQualityBadge = () => {
     switch (telemetry.quality) {
       case 'GOOD':
         return (
           <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-mono">
-            <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> <span className="hidden sm:inline">LINK</span> HEALTHY
+            <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />{' '}
+            <span>SIMULATED LINK</span>
           </span>
         );
       case 'STALE':
@@ -89,13 +87,13 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const navItems = [
-    { id: 'overview', label: 'Overview', icon: Activity, desc: 'Substation KPIs & bus status' },
-    { id: '3d', label: '3D Switchyard', icon: Box, desc: 'Interactive 3D yard & assets' },
+    { id: 'overview', label: 'Overview', icon: Activity, desc: 'Substation KPIs & feeders' },
+    { id: '3d', label: '3D Switchyard', icon: Box, desc: 'Compact 33/11 kV 3D yard' },
     { id: 'sld', label: 'Single-Line Diagram', icon: GitBranch, desc: 'Vector electrical schematic' },
     { id: 'trends', label: 'Historical Trends', icon: TrendingUp, desc: 'Multi-metric telemetry charts' },
     { id: 'alarms', label: 'Alarms & Audit', icon: AlertTriangle, desc: 'SCADA alarm lifecycle & logs', badge: activeAlarmCount },
     { id: 'inventory', label: 'Asset Inventory', icon: Layers, desc: 'Bay registry & rating specs' },
-    { id: 'iec61850', label: 'IEC 61850', icon: Cpu, desc: 'Logical nodes & SCL mapping' },
+    { id: 'iec61850', label: 'SCADA & IEC 61850', icon: Cpu, desc: 'IEC 104, MMS/GOOSE & SCL map' },
     { id: 'verification', label: 'Site Verification', icon: FileCheck2, desc: 'Provisional assumption ledger' },
   ];
 
@@ -106,24 +104,30 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="bg-slate-950 border-b border-slate-800 text-slate-100 sticky top-0 z-50 overflow-x-hidden">
-      {/* 1. Mandatory Notice & Simulation Banner */}
+      {/* 1. Mandatory Simulation Banner & Read-Only Notice */}
       <div className="bg-amber-500/10 border-b border-amber-500/30 px-3 sm:px-4 py-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] tracking-wider uppercase shrink-0">
             SIMULATION / DIGITAL IMAGE MODE
           </span>
           <span className="text-amber-200/90 text-[11px] leading-tight">
-            APTRANSCO Sattenapalli Substation (ID 4012) · Read-Only Mode
+            {SUBSTATION_INFO.name} ({SUBSTATION_INFO.publicIdentifier}) · Read-Only Mode · Unmanned (SCADA Monitored)
           </span>
+          {activeScenario?.timeCompressed && (
+            <span className="bg-cyan-950/90 border border-cyan-600/60 text-cyan-300 font-mono px-2 py-0.5 rounded text-[10px]">
+              Time compressed for demo
+            </span>
+          )}
         </div>
 
         {/* Quick Scenario Injector */}
         <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
           <span className="text-slate-400 text-[11px] shrink-0">Scenario:</span>
           <select
+            aria-label="Simulation Scenario"
             value={telemetry.activeScenarioId}
             onChange={(e) => onSelectScenario(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-amber-300 text-xs rounded-lg px-3 py-2 min-h-[44px] focus:outline-none focus:border-amber-400 cursor-pointer max-w-[240px] sm:max-w-xs truncate"
+            className="bg-slate-900 border border-slate-700 text-amber-300 text-xs rounded-lg px-3 py-2 min-h-[44px] focus:outline-none focus:border-amber-400 cursor-pointer max-w-[260px] sm:max-w-xs truncate"
           >
             {FAULT_SCENARIOS.map((sc) => (
               <option key={sc.id} value={sc.id}>
@@ -137,40 +141,38 @@ export const Header: React.FC<HeaderProps> = ({
       {/* 2. Main Control Bar */}
       <div className="px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4 flex-wrap">
         {/* Left: Mobile Menu Toggle + Substation Title & ID */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          {/* Mobile Menu Hamburger Button */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 transition-colors"
+            className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
             aria-label="Toggle navigation menu"
             aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="w-5 h-5 text-amber-400" /> : <Menu className="w-5 h-5" />}
           </button>
 
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-emerald-950 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-black text-base sm:text-lg shadow-inner shrink-0">
-            ⚡
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-emerald-950 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-black text-xs sm:text-sm shadow-inner shrink-0 font-mono">
+            33/11
           </div>
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <h1 className="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <h1 className="text-sm sm:text-base font-bold tracking-tight text-white leading-tight truncate">
                 {SUBSTATION_INFO.name}
               </h1>
               <span className="text-[10px] sm:text-xs font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-1.5 py-0.2 rounded shrink-0">
-                4012
+                {SUBSTATION_INFO.publicIdentifier}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 leading-tight mt-0.5">
-              <span className="hidden md:inline">{SUBSTATION_INFO.utility} ·</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 leading-tight mt-0.5 flex-wrap">
+              <span className="hidden md:inline">{SUBSTATION_INFO.subtitle} ·</span>
               <span className="text-cyan-400 font-mono">IST {istTimeStr}</span>
               <span className="hidden sm:inline">· {getQualityBadge()}</span>
             </div>
           </div>
         </div>
 
-        {/* Center: Live Grid Metrics Bar (Compact on mobile, expanded on desktop) */}
+        {/* Center: Live Grid Metrics Bar */}
         <div className="flex items-center gap-2 sm:gap-4 bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs">
-          {/* Frequency */}
           <div className="text-right">
             <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400">Freq</div>
             <div className="text-xs sm:text-sm font-mono font-bold text-cyan-400">
@@ -181,18 +183,16 @@ export const Header: React.FC<HeaderProps> = ({
 
           <div className="w-px h-5 sm:h-6 bg-slate-800" />
 
-          {/* Active Power Throughput */}
           <div className="text-right">
             <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400">Load</div>
             <div className="text-xs sm:text-sm font-mono font-bold text-emerald-400">
-              {telemetry.totalThroughputMW.toFixed(0)}{' '}
+              {telemetry.totalThroughputMW.toFixed(1)}{' '}
               <span className="text-[9px] text-slate-400 font-normal">MW</span>
             </div>
           </div>
 
           <div className="w-px h-5 sm:h-6 bg-slate-800 hidden md:block" />
 
-          {/* Ambient Temp */}
           <div className="text-right hidden md:block">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Ambient</div>
             <div className="text-sm font-mono font-bold text-amber-400">
@@ -204,7 +204,6 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right: Simulation Controls & Alarm Count */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Pause / Play */}
           <button
             onClick={onTogglePause}
             className={`min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1 transition-colors ${
@@ -219,7 +218,6 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden xl:inline">{isPaused ? 'Resume' : 'Pause'}</span>
           </button>
 
-          {/* Speed Buttons */}
           <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg overflow-hidden min-h-[44px]">
             {[1, 2, 5].map((speed) => (
               <button
@@ -237,7 +235,6 @@ export const Header: React.FC<HeaderProps> = ({
             ))}
           </div>
 
-          {/* Active Alarms Notification Button */}
           <button
             onClick={() => handleSelectTab('alarms')}
             className={`min-h-[44px] px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
@@ -258,7 +255,7 @@ export const Header: React.FC<HeaderProps> = ({
       {mobileMenuOpen && (
         <div className="lg:hidden bg-slate-950/98 border-t border-slate-800 px-3 py-3 space-y-1.5 animate-in slide-in-from-top-3 duration-200 shadow-2xl">
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 py-1">
-            Substation Views & Workbenches
+            Substation Views &amp; Workbenches
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {navItems.map((item) => {
@@ -303,7 +300,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* 4. Desktop Navigation Bar (Also touch-scrollable on tablets & mobile) */}
+      {/* 4. Desktop Navigation Bar */}
       <nav className="px-3 sm:px-4 border-t border-slate-800/80 bg-slate-950/90 flex items-center gap-1 overflow-x-auto scrollbar-none min-h-[44px]">
         {navItems.map((item) => {
           const Icon = item.icon;

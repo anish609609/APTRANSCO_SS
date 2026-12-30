@@ -1,12 +1,13 @@
 /**
- * SAT-TWIN: Alarm Lifecycle & Audit Manager
- * Handles IEC/SCADA standard alarm states:
- * Generated -> Unacknowledged Active -> Acknowledged Active -> Cleared
- * With full engineer audit trail.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Alarm Lifecycle & Operator Audit Manager
+ * Handles SCADA alarm states: ACTIVE -> ACKNOWLEDGED -> CLEARED
+ * with Control Centre Operator (Demo) audit attribution.
  */
 
-import { SubstationAlarm, AlarmSeverity, AlarmStatus } from '../types/substation';
+import { SubstationAlarm } from '../types/substation';
 import { telemetryService } from './telemetryEngine';
+import { SUBSTATION_INFO } from '../config/siteData';
 
 export interface AlarmAuditEntry {
   id: string;
@@ -24,9 +25,11 @@ class AlarmManager {
 
   constructor() {
     this.seedInitialAlarms();
-    // Listen to telemetry engine alarms
     telemetryService.onAlarm((alarm) => {
       this.addAlarm(alarm);
+    });
+    telemetryService.onResetAlarms(() => {
+      this.clearActiveScenarioAlarms();
     });
   }
 
@@ -35,60 +38,73 @@ class AlarmManager {
     this.alarms = [
       {
         id: 'ALM-INIT-001',
-        timestamp: new Date(now - 1000 * 60 * 12).toISOString(),
-        assetId: 'ICT-02',
-        assetName: '315 MVA ICT-2 (400/220/33 kV)',
-        bayName: '400 kV ICT-2 Bay',
+        timestamp: new Date(now - 1000 * 60 * 14).toISOString(),
+        assetId: 'PTR-01',
+        assetName: '8 MVA PTR-1 (33/11 kV)',
+        bayName: '33 kV PTR-1 HV Bay',
         severity: 'INFO',
         status: 'ACKNOWLEDGED',
-        message: 'OLTC TAP CHANGE INITIATED: Tap moved from Pos 8 to Pos 9 via AVR automatic regulation.',
-        acknowledgedBy: 'Duty SE (Shift-1)',
-        acknowledgedAt: new Date(now - 1000 * 60 * 10).toISOString(),
+        message: 'OLTC AVR STEP: PTR-01 tap moved from Tap #8 to Tap #9 to regulate 11 kV Bus Section A at 11.05 kV.',
+        acknowledgedBy: SUBSTATION_INFO.defaultOperator,
+        acknowledgedAt: new Date(now - 1000 * 60 * 12).toISOString(),
       },
       {
         id: 'ALM-INIT-002',
-        timestamp: new Date(now - 1000 * 60 * 35).toISOString(),
-        assetId: 'RE-401',
-        assetName: '125 MVAR 400 kV Bus Reactor',
-        bayName: '400 kV Bus Reactor Bay',
+        timestamp: new Date(now - 1000 * 60 * 32).toISOString(),
+        assetId: 'CAP-01',
+        assetName: '1 MVAR Capacitor Bank (Section A)',
+        bayName: '11 kV Section A Capacitor Bank Bay',
         severity: 'INFO',
         status: 'CLEARED',
-        message: 'REACTIVE POWER ABSORPTION NOMINAL: 124 MVAR compensation active for VTPS-Sattenapalli line Ferranti voltage clamp.',
-        acknowledgedBy: 'Station Shift In-Charge',
+        message: 'CAPACITOR BANK SWITCHED IN: CAP-01 (1 MVAR) online on BUS-11A for power factor correction.',
+        acknowledgedBy: SUBSTATION_INFO.defaultOperator,
         acknowledgedAt: new Date(now - 1000 * 60 * 30).toISOString(),
       },
       {
         id: 'ALM-INIT-003',
-        timestamp: new Date(now - 1000 * 60 * 5).toISOString(),
-        assetId: 'CB-405',
-        assetName: 'CB 405 (400 kV Tallapalli Feeder-2)',
-        bayName: '400 kV Tallapalli Feeder-2 Bay',
-        severity: 'WARNING',
-        status: 'ACTIVE',
-        message: 'TELEMETRY SCAN JITTER: Remote terminal unit RTU-405 packet delay 1.4s exceeding 800ms threshold.',
-        readingValue: 1.4,
-        readingUnit: 's',
+        timestamp: new Date(now - 1000 * 60 * 48).toISOString(),
+        assetId: 'PTR-02',
+        assetName: '8 MVA PTR-2 (33/11 kV)',
+        bayName: '33 kV PTR-2 HV Bay',
+        severity: 'INFO',
+        status: 'CLEARED',
+        message: 'OTI / WTI & BUCHHOLZ SUPERVISION: Protection and cooling interlock checks healthy.',
+        acknowledgedBy: SUBSTATION_INFO.defaultOperator,
+        acknowledgedAt: new Date(now - 1000 * 60 * 45).toISOString(),
       },
     ];
 
     this.auditLog = [
       {
         id: 'AUD-001',
-        timestamp: new Date(now - 1000 * 60 * 10).toISOString(),
+        timestamp: new Date(now - 1000 * 60 * 12).toISOString(),
         alarmId: 'ALM-INIT-001',
         action: 'ACKNOWLEDGE',
-        engineer: 'Duty SE (Shift-1)',
-        notes: 'Verified bus secondary voltage returned to 221.8 kV after OLTC tap stepping.',
+        engineer: SUBSTATION_INFO.defaultOperator,
+        notes: 'Confirmed 11 kV Bus Section A voltage within nominal band via remote SCADA telemetry.',
       },
       {
         id: 'AUD-002',
         timestamp: new Date(now - 1000 * 60 * 30).toISOString(),
         alarmId: 'ALM-INIT-002',
         action: 'CLEAR',
-        engineer: 'Station Shift In-Charge',
-        notes: 'Routine evening line charging absorption confirmed.',
+        engineer: SUBSTATION_INFO.defaultOperator,
+        notes: 'Confirmed reactive compensation active; transformer HV/LV power factor nominal.',
       },
     ];
+  }
+
+  private clearActiveScenarioAlarms() {
+    let changed = false;
+    this.alarms.forEach((alarm) => {
+      if (alarm.status === 'ACTIVE' && !alarm.id.startsWith('ALM-INIT-')) {
+        alarm.status = 'CLEARED';
+        changed = true;
+      }
+    });
+    if (changed) {
+      this.notify();
+    }
   }
 
   public getAlarms(): SubstationAlarm[] {
@@ -100,7 +116,6 @@ class AlarmManager {
   }
 
   public addAlarm(alarm: SubstationAlarm) {
-    // Avoid duplicate flood of same active alarm
     const existing = this.alarms.find(
       (a) => a.assetId === alarm.assetId && a.message === alarm.message && a.status === 'ACTIVE'
     );
@@ -110,7 +125,11 @@ class AlarmManager {
     this.notify();
   }
 
-  public acknowledgeAlarm(alarmId: string, engineer = 'Shift Engineer (APTRANSCO)', notes = 'Acknowledged in digital image console') {
+  public acknowledgeAlarm(
+    alarmId: string,
+    engineer = SUBSTATION_INFO.defaultOperator,
+    notes = 'Acknowledged in digital image SCADA console'
+  ) {
     const alarm = this.alarms.find((a) => a.id === alarmId);
     if (!alarm || alarm.status !== 'ACTIVE') return;
 
@@ -130,7 +149,11 @@ class AlarmManager {
     this.notify();
   }
 
-  public clearAlarm(alarmId: string, engineer = 'Shift Engineer (APTRANSCO)', notes = 'Operator cleared') {
+  public clearAlarm(
+    alarmId: string,
+    engineer = SUBSTATION_INFO.defaultOperator,
+    notes = 'Cleared by Control Centre Operator (Demo)'
+  ) {
     const alarm = this.alarms.find((a) => a.id === alarmId);
     if (!alarm) return;
 
@@ -148,8 +171,9 @@ class AlarmManager {
     this.notify();
   }
 
-  public acknowledgeAll(engineer = 'Shift Engineer (APTRANSCO)') {
+  public acknowledgeAll(engineer = SUBSTATION_INFO.defaultOperator) {
     const actives = this.alarms.filter((a) => a.status === 'ACTIVE');
+    if (actives.length === 0) return;
     const now = new Date().toISOString();
     actives.forEach((alarm) => {
       alarm.status = 'ACKNOWLEDGED';

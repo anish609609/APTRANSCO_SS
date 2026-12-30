@@ -1,24 +1,19 @@
 /**
- * SAT-TWIN: Alarm Management & Audit Console
- * Handles SCADA/IEC alarm lifecycle: ACTIVE -> ACKNOWLEDGED -> CLEARED
- * Records verifiable audit trail of operator acknowledgements and fault injections.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Alarm Management & Operator Audit Console
+ * Handles SCADA alarm lifecycle: ACTIVE -> ACKNOWLEDGED -> CLEARED
  */
 
 import React, { useState } from 'react';
 import { SubstationAlarm, AlarmSeverity, AlarmStatus } from '../types/substation';
 import { alarmManager, AlarmAuditEntry } from '../services/alarmManager';
-import { telemetryService, FAULT_SCENARIOS } from '../services/telemetryEngine';
+import { FAULT_SCENARIOS } from '../services/telemetryEngine';
 import {
   AlertTriangle,
   CheckCircle2,
-  ShieldAlert,
-  Clock,
-  User,
   History,
-  FileCheck,
   Flame,
   Check,
-  Filter,
 } from 'lucide-react';
 
 interface AlarmManagementProps {
@@ -72,32 +67,39 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 bg-slate-950 text-slate-100">
-      {/* 1. Fault Scenario Injection Sandbox Panel */}
+      {/* 1. Fault Scenario Injection Sandbox Panel (8 Scenarios) */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-800 pb-2">
           <div className="flex items-center gap-2">
             <Flame className="w-4 h-4 text-amber-400" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Simulation Sandbox & Fault Injection Triggers
+              Simulation Sandbox &amp; Fault Scenarios (8 Scenarios)
             </h3>
           </div>
-          <span className="text-[11px] font-mono text-amber-400">DEMO MODE ACTIVE</span>
+          <span className="text-[11px] font-mono text-amber-400">SIMULATED DEMO MODE · READ-ONLY</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {FAULT_SCENARIOS.map((sc) => {
             const isActive = activeScenarioId === sc.id;
             return (
               <button
                 key={sc.id}
                 onClick={() => onSelectScenario(sc.id)}
-                className={`min-h-[48px] p-2.5 rounded-lg border text-left transition-all flex flex-col justify-center ${
+                className={`min-h-[56px] p-3 rounded-lg border text-left transition-all flex flex-col justify-between ${
                   isActive
                     ? 'bg-amber-950/80 border-amber-500 text-amber-200 shadow'
                     : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'
                 }`}
               >
-                <div className="text-xs font-bold leading-tight line-clamp-1">{sc.title}</div>
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <div className="text-xs font-bold leading-tight line-clamp-1">{sc.title}</div>
+                  {sc.timeCompressed && (
+                    <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950 border border-cyan-800 px-1.5 py-0.2 rounded shrink-0">
+                      Time compressed
+                    </span>
+                  )}
+                </div>
                 <div className="text-[10px] text-slate-400 mt-1 line-clamp-2">{sc.description}</div>
               </button>
             );
@@ -151,6 +153,7 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
             <span className="text-slate-400 font-medium shrink-0">Severity:</span>
             <select
+              aria-label="Filter by severity"
               value={severityFilter}
               onChange={(e) => setSeverityFilter(e.target.value)}
               className="min-h-[44px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-emerald-500 w-full sm:w-auto"
@@ -166,6 +169,7 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
             <span className="text-slate-400 font-medium shrink-0">Status:</span>
             <select
+              aria-label="Filter by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="min-h-[44px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-emerald-500 w-full sm:w-auto"
@@ -179,7 +183,7 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
         </div>
       )}
 
-      {/* 4. Table Views (Horizontally touch-scrollable) */}
+      {/* 4. Table Views */}
       {activeTab === 'ALARMS' ? (
         <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
           <div className="w-full overflow-x-auto touch-scroll">
@@ -188,7 +192,7 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
                 <tr className="bg-slate-950 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
                   <th className="p-3">Severity</th>
                   <th className="p-3">Timestamp</th>
-                  <th className="p-3">Asset & Bay</th>
+                  <th className="p-3">Asset &amp; Bay</th>
                   <th className="p-3">Alarm Message</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
@@ -240,7 +244,6 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
           </div>
         </div>
       ) : (
-        /* AUDIT TRAIL LOG */
         <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
           <div className="w-full overflow-x-auto touch-scroll">
             <table className="w-full text-left border-collapse text-xs min-w-[650px]">
@@ -249,8 +252,8 @@ export const AlarmManagement: React.FC<AlarmManagementProps> = ({
                   <th className="p-3">Audit ID</th>
                   <th className="p-3">Timestamp (IST)</th>
                   <th className="p-3">Action</th>
-                  <th className="p-3">Responsible Engineer</th>
-                  <th className="p-3">Audit Notes & Comments</th>
+                  <th className="p-3">Operator Identity</th>
+                  <th className="p-3">Audit Notes &amp; Comments</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-mono">

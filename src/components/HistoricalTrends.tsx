@@ -1,37 +1,43 @@
 /**
- * SAT-TWIN: Historical Trends & Telemetry Time-Series Visualizer
- * Renders time-series trends for transformer temperatures, active loading,
- * grid frequency, and SF6 pressures with exportable data logs.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Historical Trends & Telemetry Time-Series Visualizer
+ * Options driven from src/config/siteData.ts.
  */
 
 import React, { useState } from 'react';
 import { TelemetryState, telemetryService } from '../services/telemetryEngine';
 import { SubstationAsset } from '../types/substation';
-import { Download, RefreshCw, TrendingUp, Calendar, Filter } from 'lucide-react';
+import { TREND_ASSET_OPTIONS, SUBSTATION_INFO } from '../config/siteData';
+import { Download, TrendingUp } from 'lucide-react';
 
 interface HistoricalTrendsProps {
   telemetry: TelemetryState;
   assets: SubstationAsset[];
 }
 
-export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
-  telemetry,
-  assets,
-}) => {
-  const [selectedAssetId, setSelectedAssetId] = useState<string>('ICT-01');
+export const HistoricalTrends: React.FC<HistoricalTrendsProps> = () => {
+  const defaultAsset = TREND_ASSET_OPTIONS[0]?.id || 'PTR-01';
+  const [selectedAssetId, setSelectedAssetId] = useState<string>(defaultAsset);
   const [selectedMetric, setSelectedMetric] = useState<string>('windingHotSpotTempC');
 
   const history = telemetryService.getHistory(selectedAssetId, selectedMetric);
 
   const getMetricOptions = (assetId: string) => {
-    if (assetId.startsWith('ICT')) {
+    const assetOpt = TREND_ASSET_OPTIONS.find((a) => a.id === assetId);
+    if (assetOpt?.kind === 'TRANSFORMER') {
       return [
         { key: 'windingHotSpotTempC', label: 'Winding Hot-Spot Temp (°C)', unit: '°C' },
         { key: 'topOilTempC', label: 'Top Oil Temperature (°C)', unit: '°C' },
         { key: 'activePowerMW', label: 'Active Power (MW)', unit: 'MW' },
       ];
     }
-    return [{ key: 'frequencyHz', label: 'Grid Frequency (Hz)', unit: 'Hz' }];
+    if (assetOpt?.kind === 'FEEDER') {
+      return [{ key: 'currentA', label: 'Feeder Load Current (A)', unit: 'A' }];
+    }
+    return [
+      { key: 'phaseVoltageR_KV', label: 'Bus Voltage (kV)', unit: 'kV' },
+      { key: 'frequencyHz', label: 'Grid Frequency (Hz)', unit: 'Hz' },
+    ];
   };
 
   const metricOptions = getMetricOptions(selectedAssetId);
@@ -42,7 +48,6 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
   const maxVal = values.length > 0 ? Math.max(...values) : 100;
   const avgVal = values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
 
-  // Chart Dimensions
   const width = 800;
   const height = 300;
   const padLeft = 60;
@@ -70,11 +75,14 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
     if (history.length === 0) return;
     const csvContent =
       'data:text/csv;charset=utf-8,' +
-      ['Timestamp,AssetID,Metric,Value,Quality', ...history.map((h) => `${h.timestamp},${h.assetId},${h.metric},${h.value},${h.quality}`)].join('\n');
+      [
+        'Timestamp,AssetID,Metric,Value,Quality',
+        ...history.map((h) => `${h.timestamp},${h.assetId},${h.metric},${h.value.toFixed(3)},${h.quality}`),
+      ].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `SAT-TWIN_${selectedAssetId}_${selectedMetric}.csv`);
+    link.setAttribute('download', `${SUBSTATION_INFO.publicIdentifier}_${selectedAssetId}_${selectedMetric}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -88,6 +96,7 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
             <span className="text-xs text-slate-400 font-semibold uppercase shrink-0">Asset:</span>
             <select
+              aria-label="Trend Asset"
               value={selectedAssetId}
               onChange={(e) => {
                 setSelectedAssetId(e.target.value);
@@ -96,16 +105,18 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
               }}
               className="min-h-[44px] bg-slate-950 border border-slate-700 text-white text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500 font-mono w-full sm:w-auto"
             >
-              <option value="ICT-01">ICT-01 (315 MVA Transformer 1)</option>
-              <option value="ICT-02">ICT-02 (315 MVA Transformer 2)</option>
-              <option value="ICT-03">ICT-03 (315 MVA Transformer 3)</option>
-              <option value="BUS-400-1">BUS-400-1 (400 kV Main Bus 1)</option>
+              {TREND_ASSET_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
             <span className="text-xs text-slate-400 font-semibold uppercase shrink-0">Metric:</span>
             <select
+              aria-label="Trend Metric"
               value={selectedMetric}
               onChange={(e) => setSelectedMetric(e.target.value)}
               className="min-h-[44px] bg-slate-950 border border-slate-700 text-white text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500 font-mono w-full sm:w-auto"
@@ -173,7 +184,6 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
 
         <div className="w-full overflow-x-auto touch-scroll">
           <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto min-w-[600px] select-none">
-            {/* Horizontal Grid lines */}
             {[0, 0.25, 0.5, 0.75, 1.0].map((ratio) => {
               const yVal = yMinPadded + ratio * yTotal;
               const yPos = padTop + chartH - ratio * chartH;
@@ -201,16 +211,9 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
               );
             })}
 
-            {/* Time ticks */}
             {history.length > 1 && (
               <>
-                <text
-                  x={padLeft}
-                  y={height - 15}
-                  fill="#64748b"
-                  fontSize="10"
-                  fontFamily="monospace"
-                >
+                <text x={padLeft} y={height - 15} fill="#64748b" fontSize="10" fontFamily="monospace">
                   {new Date(history[0].timestamp).toLocaleTimeString()}
                 </text>
                 <text
@@ -226,7 +229,6 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
               </>
             )}
 
-            {/* Area Fill */}
             {points.length > 0 && (
               <polygon
                 points={`${padLeft},${padTop + chartH} ${points.join(' ')} ${width - padRight},${padTop + chartH}`}
@@ -235,7 +237,6 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
               />
             )}
 
-            {/* Trend Line */}
             {pathD && (
               <path
                 d={pathD}
@@ -247,20 +248,11 @@ export const HistoricalTrends: React.FC<HistoricalTrendsProps> = ({
               />
             )}
 
-            {/* Data Dots */}
             {history.map((h, idx) => {
               const x = padLeft + (idx / Math.max(history.length - 1, 1)) * chartW;
               const y = padTop + chartH - ((h.value - yMinPadded) / yTotal) * chartH;
               return (
-                <circle
-                  key={idx}
-                  cx={x}
-                  cy={y}
-                  r="3"
-                  fill="#10b981"
-                  stroke="#0f172a"
-                  strokeWidth="1.5"
-                >
+                <circle key={idx} cx={x} cy={y} r="3" fill="#10b981" stroke="#0f172a" strokeWidth="1.5">
                   <title>{`${new Date(h.timestamp).toLocaleTimeString()}: ${h.value.toFixed(2)} ${currentMetricDef?.unit}`}</title>
                 </circle>
               );

@@ -1,25 +1,22 @@
 /**
- * SAT-TWIN: IEC 61850 & Utility Integration Workbench
- * Documents engineering interfaces for future integration with APTRANSCO SCADA/SAS.
- * Includes:
- * - MMS, GOOSE, and Sampled Values protocol profiles
- * - Logical Node Point Mapping (IEC 61850-7-4)
- * - Network Segmentation & Cybersecurity boundary (IEC 62351)
- * - Substation Configuration Language (SCL / SCD) generator
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * SCADA & IEC 61850 Integration Workbench
+ * Documents IEC 60870-5-104 (RTU to Control Centre) and optional IEC 61850 profiles.
  */
 
 import React, { useState } from 'react';
 import {
   IEC61850_POINT_MAPPINGS,
   CONNECTOR_SPECS,
-  generateSattenapalliSCL,
+  generateSubstationSCL,
 } from '../services/iec61850Adapter';
-import { Cpu, ShieldCheck, FileCode, CheckCircle2, Copy, Download, Network } from 'lucide-react';
+import { SUBSTATION_INFO } from '../config/siteData';
+import { Cpu, ShieldCheck, FileCode, Copy, Download, Network } from 'lucide-react';
 
 export const IEC61850Workbench: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'POINT_MAP' | 'CONNECTORS' | 'SCL_VIEW' | 'CYBERSECURITY'>('POINT_MAP');
+  const [activeTab, setActiveTab] = useState<'CONNECTORS' | 'POINT_MAP' | 'SCL_VIEW' | 'CYBERSECURITY'>('CONNECTORS');
   const [copied, setCopied] = useState(false);
-  const sclXml = generateSattenapalliSCL();
+  const sclXml = generateSubstationSCL();
 
   const handleCopyScl = () => {
     navigator.clipboard.writeText(sclXml);
@@ -31,7 +28,7 @@ export const IEC61850Workbench: React.FC = () => {
     const element = document.createElement('a');
     const file = new Blob([sclXml], { type: 'application/xml' });
     element.href = URL.createObjectURL(file);
-    element.download = 'APTRANSCO_SAT4012_Provisional.scd';
+    element.download = `APEPDCL_${SUBSTATION_INFO.publicIdentifier}_Provisional.scd`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
@@ -47,10 +44,10 @@ export const IEC61850Workbench: React.FC = () => {
           </div>
           <div>
             <h3 className="text-sm font-bold text-white tracking-tight">
-              IEC 61850 Substation Automation System (SAS) Integration Architecture
+              SCADA &amp; IEC 61850 Integration Architecture
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Protocol mapping, logical nodes, and cybersecurity boundaries for live SCADA integration with Sattenapalli 400/220 kV Substation (ID 4012).
+              IEC 60870-5-104 control-centre RTU link, station bus MMS/GOOSE point mapping, and optional future process bus for {SUBSTATION_INFO.name} ({SUBSTATION_INFO.publicIdentifier}).
             </p>
           </div>
         </div>
@@ -59,17 +56,6 @@ export const IEC61850Workbench: React.FC = () => {
       {/* Tabs (Touch-scrollable on mobile) */}
       <div className="flex border-b border-slate-800 gap-2 sm:gap-4 text-xs font-medium overflow-x-auto scrollbar-none whitespace-nowrap touch-scroll pb-1">
         <button
-          onClick={() => setActiveTab('POINT_MAP')}
-          className={`min-h-[44px] py-2.5 px-3 border-b-2 transition-colors shrink-0 flex items-center gap-1.5 ${
-            activeTab === 'POINT_MAP'
-              ? 'border-emerald-400 text-white font-semibold'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Logical Node Point Mapping ({IEC61850_POINT_MAPPINGS.length} Points)
-        </button>
-
-        <button
           onClick={() => setActiveTab('CONNECTORS')}
           className={`min-h-[44px] py-2.5 px-3 border-b-2 transition-colors shrink-0 flex items-center gap-1.5 ${
             activeTab === 'CONNECTORS'
@@ -77,7 +63,18 @@ export const IEC61850Workbench: React.FC = () => {
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          Protocol Connectors (MMS / GOOSE / SV)
+          Protocol Connectors (IEC 104 / MMS / GOOSE / SV)
+        </button>
+
+        <button
+          onClick={() => setActiveTab('POINT_MAP')}
+          className={`min-h-[44px] py-2.5 px-3 border-b-2 transition-colors shrink-0 flex items-center gap-1.5 ${
+            activeTab === 'POINT_MAP'
+              ? 'border-emerald-400 text-white font-semibold'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Point Mapping ({IEC61850_POINT_MAPPINGS.length} Points)
         </button>
 
         <button
@@ -88,7 +85,7 @@ export const IEC61850Workbench: React.FC = () => {
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          Network Segmentation & Security
+          Network Segmentation &amp; Security
         </button>
 
         <button
@@ -103,54 +100,27 @@ export const IEC61850Workbench: React.FC = () => {
         </button>
       </div>
 
-      {/* 1. Point Mapping Table */}
-      {activeTab === 'POINT_MAP' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
-          <div className="w-full overflow-x-auto touch-scroll">
-            <table className="w-full text-left border-collapse text-xs min-w-[800px]">
-              <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
-                  <th className="p-3">Logical Device / IED</th>
-                  <th className="p-3">Logical Node</th>
-                  <th className="p-3">Data Object / Attrib</th>
-                  <th className="p-3">Description</th>
-                  <th className="p-3">Image Asset</th>
-                  <th className="p-3">Protocol Profile</th>
-                  <th className="p-3">Quality Bit Handling</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono">
-                {IEC61850_POINT_MAPPINGS.map((p, idx) => (
-                  <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
-                    <td className="p-3 text-cyan-400">{p.logicalDevice}</td>
-                    <td className="p-3 text-amber-300 font-bold">{p.logicalNode}</td>
-                    <td className="p-3 text-emerald-400">{`${p.dataObject}.${p.dataAttribute}`}</td>
-                    <td className="p-3 font-sans text-slate-300">{p.iecDescription}</td>
-                    <td className="p-3 text-white font-bold">{p.digitalImageAssetId}</td>
-                    <td className="p-3">
-                      <span className="bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-[10px] text-slate-300">
-                        {p.protocolProfile}
-                      </span>
-                    </td>
-                    <td className="p-3 text-slate-400 font-sans text-[11px]">{p.qualityMapping}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 2. Protocol Connectors Specs */}
+      {/* 1. Protocol Connectors Specs (IEC 60870-5-104 first) */}
       {activeTab === 'CONNECTORS' && (
         <div className="space-y-4">
           {CONNECTOR_SPECS.map((spec, idx) => (
             <div key={idx} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Network className="w-4 h-4 text-emerald-400" />
-                  {spec.protocolName}
-                </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Network className="w-4 h-4 text-emerald-400" />
+                    {spec.protocolName}
+                  </h4>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      spec.deploymentStatus.includes('optional')
+                        ? 'text-amber-300 bg-amber-950/70 border-amber-700'
+                        : 'text-emerald-300 bg-emerald-950/70 border-emerald-700'
+                    }`}
+                  >
+                    {spec.deploymentStatus}
+                  </span>
+                </div>
                 <span className="text-xs font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-800 px-2 py-0.5 rounded">
                   {spec.networkSegment}
                 </span>
@@ -183,7 +153,7 @@ export const IEC61850Workbench: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div>
-                  <span className="text-slate-400 block font-semibold mb-1">Failure & Recovery Behavior:</span>
+                  <span className="text-slate-400 block font-semibold mb-1">Failure &amp; Recovery Behavior:</span>
                   <div className="text-slate-300 bg-slate-950 p-2.5 rounded border border-slate-800">
                     {spec.failureBehavior}
                   </div>
@@ -201,37 +171,84 @@ export const IEC61850Workbench: React.FC = () => {
         </div>
       )}
 
+      {/* 2. Point Mapping Table */}
+      {activeTab === 'POINT_MAP' && (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
+          <div className="w-full overflow-x-auto touch-scroll">
+            <table className="w-full text-left border-collapse text-xs min-w-[820px]">
+              <thead>
+                <tr className="bg-slate-950 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
+                  <th className="p-3">Logical Device / IED</th>
+                  <th className="p-3">Logical Node</th>
+                  <th className="p-3">Data Object / Attrib</th>
+                  <th className="p-3">Description</th>
+                  <th className="p-3">Image Asset</th>
+                  <th className="p-3">Protocol Profile</th>
+                  <th className="p-3">Quality Bit Handling</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 font-mono">
+                {IEC61850_POINT_MAPPINGS.map((p, idx) => (
+                  <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
+                    <td className="p-3 text-cyan-400">{p.logicalDevice}</td>
+                    <td className="p-3 text-amber-300 font-bold">{p.logicalNode}</td>
+                    <td className="p-3 text-emerald-400">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{`${p.dataObject}.${p.dataAttribute}`}</span>
+                        {p.verificationNote && (
+                          <span className="text-[10px] font-sans uppercase bg-amber-950/80 border border-amber-700 text-amber-300 px-1.5 py-0.2 rounded">
+                            {p.verificationNote}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-3 font-sans text-slate-300">{p.iecDescription}</td>
+                    <td className="p-3 text-white font-bold">{p.digitalImageAssetId}</td>
+                    <td className="p-3">
+                      <span className="bg-slate-800 border border-slate-700 px-2 py-0.5 rounded text-[10px] text-slate-300">
+                        {p.protocolProfile}
+                      </span>
+                    </td>
+                    <td className="p-3 text-slate-400 font-sans text-[11px]">{p.qualityMapping}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* 3. Cybersecurity & Network Segmentation */}
       {activeTab === 'CYBERSECURITY' && (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 text-xs text-slate-300">
           <div className="flex items-center gap-2 text-white font-bold text-sm">
             <ShieldCheck className="w-5 h-5 text-emerald-400" />
-            Utility Security Perimeter & Network Segmentation Policy
+            Utility Security Perimeter &amp; Network Segmentation Policy
           </div>
 
           <p>
-            In accordance with CEA (Central Electricity Authority) Cybersecurity Guidelines for Power Sector and APTRANSCO IT/OT security mandates, the SAT-TWIN Digital Image platform is strictly partitioned from live protection and tripping circuits:
+            In accordance with CEA (Central Electricity Authority) Cybersecurity Guidelines for Power Sector and APEPDCL OT security practices, the {SUBSTATION_INFO.publicIdentifier} Digital Image platform is strictly partitioned from live substation protection and RTU control circuits:
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
             <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
-              <div className="font-bold text-rose-400 uppercase text-[11px]">ZONE 1: Protection & Control</div>
+              <div className="font-bold text-rose-400 uppercase text-[11px]">ZONE 1: Protection &amp; RTU Field</div>
               <p className="text-[11px] text-slate-400">
-                Direct bay protection relays (Distance, Differential, Breaker Failure). Air-gapped from digital image. Digital image cannot issue controls, trip commands, or modify protection settings.
+                33 kV and 11 kV feeder/transformer relays (50/51, 50N/51N, Buchholz, OTI/WTI) and hardwired trip circuits. Air-gapped from the Digital Image; zero outbound control commands permitted.
               </p>
             </div>
 
             <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
-              <div className="font-bold text-amber-400 uppercase text-[11px]">ZONE 2: Substation SAS Gateway</div>
+              <div className="font-bold text-amber-400 uppercase text-[11px]">ZONE 2: RTU / IEC 104 &amp; SAS DMZ</div>
               <p className="text-[11px] text-slate-400">
-                Station bus MMS server. Unidirectional Data Diode / Optical Tap sends telemetry stream to Digital Image DMZ ingestion node. No incoming TCP packets accepted from external networks.
+                Unmanned substation RTU reporting via IEC 60870-5-104 (and optional station bus MMS) to the SCADA control centre, mirrored via unidirectional data diode / read-only gateway to the Digital Image ingestion node.
               </p>
             </div>
 
             <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
               <div className="font-bold text-emerald-400 uppercase text-[11px]">ZONE 3: Digital Image Server</div>
               <p className="text-[11px] text-slate-400">
-                Hosts state estimation, thermal physics model, 3D visualization, and alarm audit logs. Protected by TLS 1.3, strict RBAC, and immutable audit trailing.
+                Hosts calculated loading, thermal models, DGA Duval diagnostics, 3D switchyard, and alarm audit logs under Read-Only Mode with TLS 1.3 and role-based access control.
               </p>
             </div>
           </div>

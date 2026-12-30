@@ -1,7 +1,12 @@
 /**
- * SAT-TWIN: Real-time Telemetry Simulator & Physics Engine
- * Generates verified physical relationships for transformer thermal dynamics,
- * breaker states, SF6 gas pressures, electrical load dispatch, and fault injection.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Real-time Telemetry Simulator & Physics Engine
+ *
+ * Calculates feeder and transformer loads dynamically from siteData.ts:
+ * - Transformer load = sum of connected feeder loads minus section capacitor MVAR
+ * - Feeder power factor ~ 0.906
+ * - Current = S / (sqrt(3) * V)
+ * - Full-precision thermal storage (rounded only for display) with 8 MVA rating
  */
 
 import {
@@ -9,13 +14,24 @@ import {
   BreakerTelemetry,
   DisconnectorTelemetry,
   BusbarTelemetry,
-  ReactorTelemetry,
+  CapacitorBankTelemetry,
+  FeederTelemetry,
+  StationTransformerTelemetry,
   QualityState,
-  DataProvenance,
   SimulationFaultScenario,
   SubstationAlarm,
   TelemetryHistoryRecord,
 } from '../types/substation';
+import {
+  SUBSTATION_INFO,
+  TRANSFORMER_CONFIGS,
+  INCOMER_CONFIGS,
+  FEEDER_CONFIGS,
+  CAPACITOR_CONFIGS,
+  STATION_TRANSFORMER_CONFIG,
+  BUSBAR_CONFIGS,
+  BUS_COUPLER_CONFIG,
+} from '../config/siteData';
 
 export interface TelemetryState {
   timestamp: string;
@@ -28,54 +44,114 @@ export interface TelemetryState {
   breakers: Record<string, BreakerTelemetry>;
   disconnectors: Record<string, DisconnectorTelemetry>;
   busbars: Record<string, BusbarTelemetry>;
-  reactors: Record<string, ReactorTelemetry>;
+  capacitors: Record<string, CapacitorBankTelemetry>;
+  feeders: Record<string, FeederTelemetry>;
+  stationTransformer: StationTransformerTelemetry;
   activeScenarioId: string;
+  scenarioStep: number;
+  scenarioStatusNote: string;
 }
 
 export const FAULT_SCENARIOS: SimulationFaultScenario[] = [
   {
     id: 'NORMAL',
-    title: 'Nominal Grid Operation',
-    description: 'Balanced power flow across ICT-1, ICT-2, ICT-3 at ~65% load. Grid frequency at nominal 50.00 Hz.',
+    title: 'a) Normal Operation',
+    description: 'Balanced 33/11 kV operation: ~9.4 MW / 2.4 MVAR total, ~4.85 MVA (61%) per PTR.',
     category: 'NORMAL',
     active: true,
   },
   {
-    id: 'HEATWAVE',
-    title: 'Guntur Summer Peak Ambient (43°C)',
-    description: 'High summer ambient temperature increases transformer oil temperature and hot-spot stress.',
+    id: 'COASTAL_SUMMER',
+    title: 'b) Coastal Summer Peak (42.5°C Ambient)',
+    description: '42.5 °C coastal ambient elevates PTR top-oil and winding hot-spot temperatures (~78 °C).',
     category: 'THERMAL',
     active: false,
   },
   {
-    id: 'OVERLOAD_ICT1',
-    title: 'ICT-1 Peak Overload (110% - 345 MVA)',
-    description: 'Heavy 400/220 kV step-down transfer triggers ONAF-2 forced cooling fans and high hot-spot warning.',
+    id: 'OVERLOAD_PTR1',
+    title: 'c) PTR-1 Overload (9.0 MVA, 113%)',
+    description: 'Heavy Section A feeder demand loads PTR-01 to ~9.0 MVA (113%), hot-spot ~102 °C with WTI alarm.',
     category: 'THERMAL',
     active: false,
   },
   {
-    id: 'CB_TRIP_401',
-    title: '400 kV Feeder Fault & CB-401 Trip',
-    description: 'Trips ICT-1 HV breaker, forcing load redistribution to ICT-2 and ICT-3 with alarm generation.',
+    id: 'INCOMER1_FAIL',
+    title: 'd) 33 kV Incomer-1 Failure',
+    description: 'CB-331 opens, substation goes dead, then standby CB-332 closes after 8 steps (Time compressed for demo).',
+    category: 'ELECTRICAL',
+    timeCompressed: true,
+    active: false,
+  },
+  {
+    id: 'PTR1_TRIP',
+    title: 'e) PTR-1 Trip & Bus Coupler Transfer',
+    description: 'CB-333 & CB-111 trip open, CB-110 closes after 5 steps; PTR-2 carries ~9.7 MVA (121%, ~108 °C).',
+    category: 'ELECTRICAL',
+    timeCompressed: true,
+    active: false,
+  },
+  {
+    id: 'FEEDER_F5_TRIP',
+    title: 'f) Feeder F5 Earth-Fault Trip',
+    description: '11 kV Feeder F5 (Agriculture) trips on earth fault; F5 drops to 0 MW and total falls to ~8.2 MW.',
     category: 'ELECTRICAL',
     active: false,
   },
   {
-    id: 'SF6_LEAK_404',
-    title: 'CB-404 SF6 Gas Leakage Alarm',
-    description: 'Simulates SF6 pressure decay below 5.5 bar threshold on 400 kV VTPS line breaker.',
-    category: 'GAS_LEAK',
+    id: 'PTR2_DGA_RISE',
+    title: 'g) PTR-2 Oil Gas Rise (Duval Zone T2)',
+    description: 'CH4 -> 120, C2H4 -> 90, C2H2 -> 2 ppm; Duval Triangle 1 Zone T2 (300–700 °C), lower health & alarm.',
+    category: 'DGA',
+    timeCompressed: true,
     active: false,
   },
   {
-    id: 'COMM_FAILURE_220',
-    title: '220 kV Bay SAS Gateway Comm Loss',
-    description: 'Simulates network degradation, triggering STALE and COMM_FAIL quality states.',
+    id: 'RTU_COMM_LOSS',
+    title: 'h) RTU Communication Loss',
+    description: 'Simulated IEC 60870-5-104 RTU link dropout; telemetry quality transitions to STALE / COMM_FAIL.',
     category: 'COMMUNICATION',
     active: false,
   },
 ];
+
+export function classifyDuvalTriangle1(
+  ch4: number,
+  c2h4: number,
+  c2h2: number
+): { pctCH4: number; pctC2H4: number; pctC2H2: number; zone: string; diagnosis: string } {
+  const sum = ch4 + c2h4 + c2h2;
+  if (sum <= 0) {
+    return { pctCH4: 0, pctC2H4: 0, pctC2H2: 0, zone: 'Normal', diagnosis: 'Normal / Healthy' };
+  }
+  const pctCH4 = (ch4 / sum) * 100;
+  const pctC2H4 = (c2h4 / sum) * 100;
+  const pctC2H2 = (c2h2 / sum) * 100;
+
+  let zone = 'DT';
+  let diagnosis = 'Zone DT (Mixed Thermal & Electrical Fault)';
+
+  if (pctCH4 >= 98) {
+    zone = 'PD';
+    diagnosis = 'Zone PD (Partial Discharge)';
+  } else if (pctC2H2 < 4 && pctC2H4 < 20) {
+    zone = 'T1';
+    diagnosis = 'Zone T1 (Thermal Fault < 300 °C)';
+  } else if (pctC2H2 < 4 && pctC2H4 >= 20 && pctC2H4 < 50) {
+    zone = 'T2';
+    diagnosis = 'Zone T2 (Thermal Fault 300–700 °C)';
+  } else if (pctC2H2 < 15 && pctC2H4 >= 50) {
+    zone = 'T3';
+    diagnosis = 'Zone T3 (Thermal Fault > 700 °C)';
+  } else if (pctC2H4 < 23 && pctC2H2 >= 13) {
+    zone = 'D1';
+    diagnosis = 'Zone D1 (Low-Energy Discharge)';
+  } else if ((pctC2H4 >= 23 && pctC2H4 < 40 && pctC2H2 >= 13) || (pctC2H4 >= 40 && pctC2H2 >= 29)) {
+    zone = 'D2';
+    diagnosis = 'Zone D2 (High-Energy Discharge / Arcing)';
+  }
+
+  return { pctCH4, pctC2H4, pctC2H2, zone, diagnosis };
+}
 
 class TelemetryEngine {
   private state: TelemetryState;
@@ -83,382 +159,565 @@ class TelemetryEngine {
   private maxHistoryPerMetric = 60;
   private listeners: Array<(state: TelemetryState) => void> = [];
   private alarmListeners: Array<(alarm: SubstationAlarm) => void> = [];
+  private resetAlarmListeners: Array<() => void> = [];
   private timer: number | null = null;
   private simulationSpeed = 1; // 1x, 2x, 5x
   private isPaused = false;
   private simStep = 0;
+  private emittedAlarms = new Set<string>();
 
   constructor() {
-    this.state = this.getInitialNominalState();
+    this.state = this.buildInitialNominalState();
+    this.recomputeNetwork(false, true);
     this.seedInitialHistory();
   }
 
-  private getInitialNominalState(): TelemetryState {
+  private createNominalBreaker(state: 'CLOSED' | 'OPEN', counter: number, wearPct: number): BreakerTelemetry {
+    return {
+      state,
+      contactWearPercent: wearPct,
+      springCharged: true,
+      tripCoilHealthy: true,
+      operatingCounter: counter,
+      currentA: 0,
+      accumulatedDutyKA2s: Math.round(wearPct * 12),
+      closingTimeMs: 42,
+      openingTimeMs: 28,
+    };
+  }
+
+  private buildInitialNominalState(): TelemetryState {
     const now = new Date().toISOString();
+    const ambient = SUBSTATION_INFO.normalAmbientTempC;
+
+    const breakers: Record<string, BreakerTelemetry> = {};
+    INCOMER_CONFIGS.forEach((inc, idx) => {
+      breakers[inc.id] = this.createNominalBreaker(inc.defaultState, idx === 0 ? 112 : 24, idx === 0 ? 6.2 : 2.1);
+    });
+    TRANSFORMER_CONFIGS.forEach((tx, idx) => {
+      breakers[tx.hvBreakerId] = this.createNominalBreaker('CLOSED', 74 + idx * 11, 4.8 + idx * 0.7);
+      breakers[tx.lvBreakerId] = this.createNominalBreaker('CLOSED', 92 + idx * 14, 5.4 + idx * 0.8);
+    });
+    breakers[BUS_COUPLER_CONFIG.id] = this.createNominalBreaker(BUS_COUPLER_CONFIG.defaultState, 31, 3.0);
+    FEEDER_CONFIGS.forEach((f, idx) => {
+      breakers[f.breakerId] = this.createNominalBreaker('CLOSED', 180 + idx * 27, 7.1 + idx * 0.9);
+    });
+
+    const busbars: Record<string, BusbarTelemetry> = {};
+    BUSBAR_CONFIGS.forEach((b) => {
+      busbars[b.id] = {
+        phaseVoltageR_KV: b.operatingKV,
+        phaseVoltageY_KV: b.operatingKV - 0.03,
+        phaseVoltageB_KV: b.operatingKV + 0.02,
+        frequencyHz: SUBSTATION_INFO.nominalFrequencyHz,
+        differentialCurrentA: 0.4,
+        energized: true,
+      };
+    });
+
+    const transformers: Record<string, TransformerTelemetry> = {};
+    TRANSFORMER_CONFIGS.forEach((tx, idx) => {
+      const h2 = idx === 0 ? 21 : 24;
+      const ch4 = idx === 0 ? 16 : 18;
+      const c2h2 = idx === 0 ? 0.1 : 0.2;
+      const c2h4 = idx === 0 ? 4 : 4;
+      const c2h6 = idx === 0 ? 10 : 12;
+      const co = idx === 0 ? 185 : 195;
+      const co2 = idx === 0 ? 1540 : 1680;
+      const tcg = h2 + ch4 + c2h2 + c2h4 + c2h6 + co;
+
+      transformers[tx.id] = {
+        hvVoltageKV: SUBSTATION_INFO.operatingHV_KV,
+        lvVoltageKV: SUBSTATION_INFO.operatingLV_KV,
+        hvCurrentA: 0,
+        lvCurrentA: 0,
+        activePowerMW: 0,
+        reactivePowerMVAR: 0,
+        apparentPowerMVA: 0,
+        powerFactor: 0.97,
+        topOilTempC: ambient + 25.4,
+        windingHotSpotTempC: ambient + 35.3,
+        ambientTempC: ambient,
+        tapPosition: tx.normalTap,
+        maxTap: tx.maxTap,
+        coolingStage: 'ONAN',
+        oilLevelPercent: idx === 0 ? 89 : 87,
+        energized: true,
+        dga: {
+          hydrogenH2: h2,
+          methaneCH4: ch4,
+          acetyleneC2H2: c2h2,
+          ethyleneC2H4: c2h4,
+          ethaneC2H6: c2h6,
+          carbonMonoxideCO: co,
+          carbonDioxideCO2: co2,
+          totalCombustibleGas: tcg,
+          duvalDiagnosis: 'Normal / Healthy (Condition 1)',
+          duvalZone: 'Normal',
+        },
+        healthIndexScore: idx === 0 ? 93 : 91,
+      };
+    });
+
+    const capacitors: Record<string, CapacitorBankTelemetry> = {};
+    CAPACITOR_CONFIGS.forEach((c) => {
+      capacitors[c.id] = {
+        ratedMVAR: c.ratedMVAR,
+        reactivePowerMVAR: c.ratedMVAR,
+        voltageKV: SUBSTATION_INFO.operatingLV_KV,
+        currentA: (c.ratedMVAR * 1000) / (Math.sqrt(3) * SUBSTATION_INFO.operatingLV_KV),
+        energized: true,
+        stagesOnline: 1,
+      };
+    });
+
+    const feeders: Record<string, FeederTelemetry> = {};
+    FEEDER_CONFIGS.forEach((f) => {
+      feeders[f.id] = {
+        feederId: f.id,
+        name: f.name,
+        category: f.category,
+        breakerId: f.breakerId,
+        busSectionId: f.busSectionId,
+        activePowerMW: f.nominalMW,
+        reactivePowerMVAR: 0,
+        apparentPowerMVA: f.nominalMW / f.powerFactor,
+        currentA: 0,
+        powerFactor: f.powerFactor,
+        energized: true,
+      };
+    });
+
     return {
       timestamp: now,
-      gridFrequencyHz: 50.01,
-      totalThroughputMW: 560,
-      totalReactivePowerMVAR: 85,
-      ambientTempC: 34.2,
+      gridFrequencyHz: 50.0,
+      totalThroughputMW: 0,
+      totalReactivePowerMVAR: 0,
+      ambientTempC: ambient,
       quality: 'GOOD',
-      transformers: {
-        'ICT-01': {
-          hvVoltageKV: 402.1,
-          lvVoltageKV: 221.8,
-          tertiaryVoltageKV: 33.4,
-          hvCurrentA: 272.5,
-          lvCurrentA: 494.0,
-          activePowerMW: 185.0,
-          reactivePowerMVAR: 28.5,
-          apparentPowerMVA: 187.2,
-          powerFactor: 0.988,
-          topOilTempC: 58.4,
-          windingHotSpotTempC: 73.1,
-          ambientTempC: 34.2,
-          tapPosition: 9,
-          maxTap: 17,
-          coolingStage: 'ONAN',
-          oilLevelPercent: 88,
-          dga: {
-            hydrogenH2: 32,
-            methaneCH4: 18,
-            acetyleneC2H2: 0.4,
-            ethyleneC2H4: 22,
-            ethaneC2H6: 15,
-            carbonMonoxideCO: 240,
-            carbonDioxideCO2: 1850,
-            totalCombustibleGas: 327.4,
-            duvalDiagnosis: 'Normal / Ageing',
-          },
-          healthIndexScore: 92,
-        },
-        'ICT-02': {
-          hvVoltageKV: 402.1,
-          lvVoltageKV: 221.8,
-          tertiaryVoltageKV: 33.4,
-          hvCurrentA: 278.0,
-          lvCurrentA: 504.0,
-          activePowerMW: 190.0,
-          reactivePowerMVAR: 29.0,
-          apparentPowerMVA: 192.2,
-          powerFactor: 0.989,
-          topOilTempC: 60.1,
-          windingHotSpotTempC: 75.8,
-          ambientTempC: 34.2,
-          tapPosition: 9,
-          maxTap: 17,
-          coolingStage: 'ONAN',
-          oilLevelPercent: 86,
-          dga: {
-            hydrogenH2: 41,
-            methaneCH4: 22,
-            acetyleneC2H2: 0.6,
-            ethyleneC2H4: 28,
-            ethaneC2H6: 18,
-            carbonMonoxideCO: 270,
-            carbonDioxideCO2: 1980,
-            totalCombustibleGas: 379.6,
-            duvalDiagnosis: 'Normal / Ageing',
-          },
-          healthIndexScore: 89,
-        },
-        'ICT-03': {
-          hvVoltageKV: 402.1,
-          lvVoltageKV: 221.8,
-          tertiaryVoltageKV: 33.4,
-          hvCurrentA: 271.0,
-          lvCurrentA: 491.0,
-          activePowerMW: 185.0,
-          reactivePowerMVAR: 27.5,
-          apparentPowerMVA: 187.0,
-          powerFactor: 0.989,
-          topOilTempC: 56.8,
-          windingHotSpotTempC: 71.4,
-          ambientTempC: 34.2,
-          tapPosition: 9,
-          maxTap: 17,
-          coolingStage: 'ONAN',
-          oilLevelPercent: 91,
-          dga: {
-            hydrogenH2: 19,
-            methaneCH4: 12,
-            acetyleneC2H2: 0.2,
-            ethyleneC2H4: 14,
-            ethaneC2H6: 9,
-            carbonMonoxideCO: 190,
-            carbonDioxideCO2: 1620,
-            totalCombustibleGas: 244.2,
-            duvalDiagnosis: 'Normal / Pristine',
-          },
-          healthIndexScore: 96,
-        },
-      },
-      breakers: {
-        'CB-401': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.05,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 142,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 272.5,
-          accumulatedDutyKA2s: 1840,
-          closingTimeMs: 68,
-          openingTimeMs: 24,
-        },
-        'CB-402': {
-          state: 'CLOSED',
-          sf6PressureBar: 5.98,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 119,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 278.0,
-          accumulatedDutyKA2s: 1620,
-          closingTimeMs: 66,
-          openingTimeMs: 23,
-        },
-        'CB-403': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.12,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 88,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 271.0,
-          accumulatedDutyKA2s: 980,
-          closingTimeMs: 67,
-          openingTimeMs: 24,
-        },
-        'CB-404': {
-          state: 'CLOSED',
-          sf6PressureBar: 5.95,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 215,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 540.0,
-          accumulatedDutyKA2s: 3120,
-          closingTimeMs: 70,
-          openingTimeMs: 25,
-        },
-        'CB-405': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.02,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 178,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 480.0,
-          accumulatedDutyKA2s: 2450,
-          closingTimeMs: 69,
-          openingTimeMs: 24,
-        },
-        'CB-406': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.08,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 420,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 180.5,
-          accumulatedDutyKA2s: 1210,
-          closingTimeMs: 65,
-          openingTimeMs: 22,
-        },
-        'CB-407': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.01,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 64,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 95.0,
-          accumulatedDutyKA2s: 820,
-          closingTimeMs: 68,
-          openingTimeMs: 24,
-        },
-        // 220 kV Breakers
-        'CB-201': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.02,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 184,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 494.0,
-          accumulatedDutyKA2s: 2100,
-          closingTimeMs: 64,
-          openingTimeMs: 22,
-        },
-        'CB-202': {
-          state: 'CLOSED',
-          sf6PressureBar: 5.96,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 167,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 504.0,
-          accumulatedDutyKA2s: 1980,
-          closingTimeMs: 63,
-          openingTimeMs: 22,
-        },
-        'CB-203': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.07,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 95,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 491.0,
-          accumulatedDutyKA2s: 1140,
-          closingTimeMs: 65,
-          openingTimeMs: 23,
-        },
-        'CB-204': {
-          state: 'CLOSED',
-          sf6PressureBar: 5.94,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 290,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 520.0,
-          accumulatedDutyKA2s: 3400,
-          closingTimeMs: 66,
-          openingTimeMs: 24,
-        },
-        'CB-205': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.03,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 245,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 485.0,
-          accumulatedDutyKA2s: 2890,
-          closingTimeMs: 65,
-          openingTimeMs: 23,
-        },
-        'CB-206': {
-          state: 'CLOSED',
-          sf6PressureBar: 6.01,
-          sf6PressureNominalBar: 6.0,
-          operatingCounter: 220,
-          springCharged: true,
-          tripCoil1Healthy: true,
-          tripCoil2Healthy: true,
-          currentA: 484.0,
-          accumulatedDutyKA2s: 2600,
-          closingTimeMs: 64,
-          openingTimeMs: 22,
-        },
-      },
-      disconnectors: {
-        'DS-401A': {
-          state: 'CLOSED',
-          interlockSatisfied: true,
-          motorCurrentA: 0.0,
-          auxiliarySwitchContactGood: true,
-        },
-        'DS-401B': {
-          state: 'CLOSED',
-          interlockSatisfied: true,
-          motorCurrentA: 0.0,
-          auxiliarySwitchContactGood: true,
-        },
-      },
-      busbars: {
-        'BUS-400-1': {
-          phaseVoltageR_KV: 402.3,
-          phaseVoltageY_KV: 401.9,
-          phaseVoltageB_KV: 402.1,
-          frequencyHz: 50.01,
-          differentialCurrentA: 1.2,
-          energized: true,
-        },
-        'BUS-400-2': {
-          phaseVoltageR_KV: 402.0,
-          phaseVoltageY_KV: 401.7,
-          phaseVoltageB_KV: 401.9,
-          frequencyHz: 50.01,
-          differentialCurrentA: 0.9,
-          energized: true,
-        },
-        'BUS-220-1': {
-          phaseVoltageR_KV: 221.9,
-          phaseVoltageY_KV: 221.7,
-          phaseVoltageB_KV: 222.0,
-          frequencyHz: 50.01,
-          differentialCurrentA: 1.8,
-          energized: true,
-        },
-        'BUS-220-2': {
-          phaseVoltageR_KV: 221.7,
-          phaseVoltageY_KV: 221.5,
-          phaseVoltageB_KV: 221.8,
-          frequencyHz: 50.01,
-          differentialCurrentA: 1.4,
-          energized: true,
-        },
-      },
-      reactors: {
-        'RE-401': {
-          reactivePowerMVAR: -123.8,
-          voltageKV: 402.1,
-          currentA: 178.0,
-          oilTempC: 52.4,
-          vibrationMmS: 1.8,
-        },
+      transformers,
+      breakers,
+      disconnectors: {},
+      busbars,
+      capacitors,
+      feeders,
+      stationTransformer: {
+        hvVoltageKV: SUBSTATION_INFO.operatingLV_KV,
+        lvVoltageV: STATION_TRANSFORMER_CONFIG.lvNominalV,
+        apparentPowerKVA: 24.5,
+        activePowerKW: 22.0,
+        oilTempC: ambient + 11.5,
+        energized: true,
       },
       activeScenarioId: 'NORMAL',
+      scenarioStep: 0,
+      scenarioStatusNote: 'Balanced 33/11 kV reference operation.',
     };
+  }
+
+  private recomputeNetwork(applyVariation: boolean, instantThermal = false) {
+    const scenarioId = this.state.activeScenarioId;
+    const step = this.state.scenarioStep;
+
+    // 1. Small random variation (zero on initial seed if applyVariation=false)
+    const randFactor = (spread: number) => (applyVariation ? 1 + (Math.random() - 0.5) * 2 * spread : 1);
+
+    // 2. Determine 33 kV bus energization from CB-331 / CB-332
+    const inc1Closed = this.state.breakers['CB-331']?.state === 'CLOSED';
+    const inc2Closed = this.state.breakers['CB-332']?.state === 'CLOSED';
+    const bus33Energized = inc1Closed || inc2Closed;
+    const bus33KV = bus33Energized ? SUBSTATION_INFO.operatingHV_KV * randFactor(0.0015) : 0;
+
+    const bus33 = this.state.busbars['BUS-33'];
+    if (bus33) {
+      bus33.energized = bus33Energized;
+      bus33.phaseVoltageR_KV = bus33KV;
+      bus33.phaseVoltageY_KV = bus33Energized ? bus33KV - 0.04 : 0;
+      bus33.phaseVoltageB_KV = bus33Energized ? bus33KV + 0.03 : 0;
+      bus33.frequencyHz = bus33Energized ? this.state.gridFrequencyHz : 0;
+      bus33.differentialCurrentA = bus33Energized ? 0.35 : 0;
+    }
+
+    // 3. Transformer energization & LV feeding status
+    const ptrFeedingSection: Record<string, boolean> = {};
+    TRANSFORMER_CONFIGS.forEach((tx) => {
+      const hvClosed = this.state.breakers[tx.hvBreakerId]?.state === 'CLOSED';
+      const lvClosed = this.state.breakers[tx.lvBreakerId]?.state === 'CLOSED';
+      const txEnergized = bus33Energized && hvClosed;
+      this.state.transformers[tx.id].energized = txEnergized;
+      this.state.transformers[tx.id].hvVoltageKV = txEnergized ? bus33KV : 0;
+      ptrFeedingSection[tx.id] = txEnergized && lvClosed;
+    });
+
+    const couplerClosed = this.state.breakers[BUS_COUPLER_CONFIG.id]?.state === 'CLOSED';
+    const bus11A_FedByPtr1 = ptrFeedingSection['PTR-01'];
+    const bus11B_FedByPtr2 = ptrFeedingSection['PTR-02'];
+    const bus11A_Energized = bus11A_FedByPtr1 || (couplerClosed && bus11B_FedByPtr2);
+    const bus11B_Energized = bus11B_FedByPtr2 || (couplerClosed && bus11A_FedByPtr1);
+
+    const bus11EnergizedMap: Record<'BUS-11A' | 'BUS-11B', boolean> = {
+      'BUS-11A': bus11A_Energized,
+      'BUS-11B': bus11B_Energized,
+    };
+
+    const bus11KVMap: Record<'BUS-11A' | 'BUS-11B', number> = {
+      'BUS-11A': bus11A_Energized ? SUBSTATION_INFO.operatingLV_KV * randFactor(0.0018) : 0,
+      'BUS-11B': bus11B_Energized ? SUBSTATION_INFO.operatingLV_KV * randFactor(0.0018) : 0,
+    };
+
+    (['BUS-11A', 'BUS-11B'] as const).forEach((bId) => {
+      const bus = this.state.busbars[bId];
+      const v = bus11KVMap[bId];
+      const en = bus11EnergizedMap[bId];
+      if (bus) {
+        bus.energized = en;
+        bus.phaseVoltageR_KV = v;
+        bus.phaseVoltageY_KV = en ? v - 0.02 : 0;
+        bus.phaseVoltageB_KV = en ? v + 0.02 : 0;
+        bus.frequencyHz = en ? this.state.gridFrequencyHz : 0;
+        bus.differentialCurrentA = en ? 0.25 : 0;
+      }
+    });
+
+    // 4. Calculate 11 kV Feeder loads & currents (I = S / (sqrt(3) * V), PF ~ 0.906)
+    const sectionP: Record<'BUS-11A' | 'BUS-11B', number> = { 'BUS-11A': 0, 'BUS-11B': 0 };
+    const sectionQFeeders: Record<'BUS-11A' | 'BUS-11B', number> = { 'BUS-11A': 0, 'BUS-11B': 0 };
+
+    FEEDER_CONFIGS.forEach((cfg) => {
+      const brk = this.state.breakers[cfg.breakerId];
+      const busEn = bus11EnergizedMap[cfg.busSectionId];
+      const busV = bus11KVMap[cfg.busSectionId];
+      const feederOnline = busEn && brk?.state === 'CLOSED';
+      const feederState = this.state.feeders[cfg.id];
+
+      if (!feederOnline) {
+        feederState.energized = false;
+        feederState.activePowerMW = 0;
+        feederState.reactivePowerMVAR = 0;
+        feederState.apparentPowerMVA = 0;
+        feederState.currentA = 0;
+        feederState.powerFactor = cfg.powerFactor;
+        if (brk) brk.currentA = 0;
+        return;
+      }
+
+      // Scenario c: PTR-1 overload -> Section A feeder demand surges (~1.81x => ~9.0 MVA, 113%)
+      const overloadScale = scenarioId === 'OVERLOAD_PTR1' && cfg.busSectionId === 'BUS-11A' ? 1.81 : 1.0;
+      const pf = cfg.powerFactor * randFactor(0.002);
+      const activeMW = cfg.nominalMW * overloadScale * randFactor(0.012);
+      const tanPhi = Math.tan(Math.acos(Math.min(0.999, pf)));
+      const reactiveMVAR = activeMW * tanPhi;
+      const apparentMVA = Math.sqrt(activeMW ** 2 + reactiveMVAR ** 2);
+      const currentA = (apparentMVA * 1000) / (Math.sqrt(3) * busV);
+
+      feederState.energized = true;
+      feederState.activePowerMW = activeMW;
+      feederState.reactivePowerMVAR = reactiveMVAR;
+      feederState.apparentPowerMVA = apparentMVA;
+      feederState.powerFactor = pf;
+      feederState.currentA = currentA;
+
+      if (brk) brk.currentA = currentA;
+
+      sectionP[cfg.busSectionId] += activeMW;
+      sectionQFeeders[cfg.busSectionId] += reactiveMVAR;
+    });
+
+    // 5. Calculate Capacitor Banks (1 MVAR per section when section energized)
+    const sectionQCap: Record<'BUS-11A' | 'BUS-11B', number> = { 'BUS-11A': 0, 'BUS-11B': 0 };
+    CAPACITOR_CONFIGS.forEach((capCfg) => {
+      const capState = this.state.capacitors[capCfg.id];
+      const busEn = bus11EnergizedMap[capCfg.busSectionId];
+      const busV = bus11KVMap[capCfg.busSectionId];
+      if (busEn && busV > 0) {
+        const mvar = capCfg.ratedMVAR * randFactor(0.005);
+        capState.energized = true;
+        capState.reactivePowerMVAR = mvar;
+        capState.voltageKV = busV;
+        capState.currentA = (mvar * 1000) / (Math.sqrt(3) * busV);
+        capState.stagesOnline = 1;
+        sectionQCap[capCfg.busSectionId] += mvar;
+      } else {
+        capState.energized = false;
+        capState.reactivePowerMVAR = 0;
+        capState.voltageKV = 0;
+        capState.currentA = 0;
+        capState.stagesOnline = 0;
+      }
+    });
+
+    // 6. Station Auxiliary Transformer (100 kVA, 11/0.433 kV on Section A)
+    const stBusEn = bus11EnergizedMap[STATION_TRANSFORMER_CONFIG.busSectionId];
+    const stBusV = bus11KVMap[STATION_TRANSFORMER_CONFIG.busSectionId];
+    if (stBusEn) {
+      const kw = 22.0 * randFactor(0.02);
+      const kva = kw / 0.9;
+      this.state.stationTransformer = {
+        hvVoltageKV: stBusV,
+        lvVoltageV: STATION_TRANSFORMER_CONFIG.lvNominalV,
+        apparentPowerKVA: kva,
+        activePowerKW: kw,
+        oilTempC: this.state.ambientTempC + 11.5,
+        energized: true,
+      };
+    } else {
+      this.state.stationTransformer = {
+        hvVoltageKV: 0,
+        lvVoltageV: 0,
+        apparentPowerKVA: 0,
+        activePowerKW: 0,
+        oilTempC: this.state.ambientTempC + 1.5,
+        energized: false,
+      };
+    }
+
+    // 7. Transformer loading = sum of connected feeders minus capacitor MVAR
+    const sectionNetQ: Record<'BUS-11A' | 'BUS-11B', number> = {
+      'BUS-11A': sectionQFeeders['BUS-11A'] - sectionQCap['BUS-11A'],
+      'BUS-11B': sectionQFeeders['BUS-11B'] - sectionQCap['BUS-11B'],
+    };
+
+    const ptrAssignedLoad: Record<string, { P: number; Q: number; lvV: number }> = {
+      'PTR-01': { P: 0, Q: 0, lvV: 0 },
+      'PTR-02': { P: 0, Q: 0, lvV: 0 },
+    };
+
+    if (bus11A_FedByPtr1 && bus11B_FedByPtr2) {
+      if (couplerClosed) {
+        const totP = sectionP['BUS-11A'] + sectionP['BUS-11B'];
+        const totQ = sectionNetQ['BUS-11A'] + sectionNetQ['BUS-11B'];
+        ptrAssignedLoad['PTR-01'] = { P: totP / 2, Q: totQ / 2, lvV: bus11KVMap['BUS-11A'] };
+        ptrAssignedLoad['PTR-02'] = { P: totP / 2, Q: totQ / 2, lvV: bus11KVMap['BUS-11B'] };
+      } else {
+        ptrAssignedLoad['PTR-01'] = { P: sectionP['BUS-11A'], Q: sectionNetQ['BUS-11A'], lvV: bus11KVMap['BUS-11A'] };
+        ptrAssignedLoad['PTR-02'] = { P: sectionP['BUS-11B'], Q: sectionNetQ['BUS-11B'], lvV: bus11KVMap['BUS-11B'] };
+      }
+    } else if (bus11A_FedByPtr1 && !bus11B_FedByPtr2) {
+      if (couplerClosed) {
+        ptrAssignedLoad['PTR-01'] = {
+          P: sectionP['BUS-11A'] + sectionP['BUS-11B'],
+          Q: sectionNetQ['BUS-11A'] + sectionNetQ['BUS-11B'],
+          lvV: bus11KVMap['BUS-11A'],
+        };
+      } else {
+        ptrAssignedLoad['PTR-01'] = { P: sectionP['BUS-11A'], Q: sectionNetQ['BUS-11A'], lvV: bus11KVMap['BUS-11A'] };
+      }
+    } else if (!bus11A_FedByPtr1 && bus11B_FedByPtr2) {
+      if (couplerClosed) {
+        ptrAssignedLoad['PTR-02'] = {
+          P: sectionP['BUS-11A'] + sectionP['BUS-11B'],
+          Q: sectionNetQ['BUS-11A'] + sectionNetQ['BUS-11B'],
+          lvV: bus11KVMap['BUS-11B'],
+        };
+      } else {
+        ptrAssignedLoad['PTR-02'] = { P: sectionP['BUS-11B'], Q: sectionNetQ['BUS-11B'], lvV: bus11KVMap['BUS-11B'] };
+      }
+    }
+
+    // Update each transformer's electrical & thermal quantities (store full precision!)
+    TRANSFORMER_CONFIGS.forEach((txCfg) => {
+      const ptr = this.state.transformers[txCfg.id];
+      const assigned = ptrAssignedLoad[txCfg.id];
+      ptr.ambientTempC = this.state.ambientTempC;
+
+      if (!ptr.energized || !ptrFeedingSection[txCfg.id]) {
+        ptr.lvVoltageKV = ptr.energized ? SUBSTATION_INFO.operatingLV_KV : 0;
+        ptr.activePowerMW = 0;
+        ptr.reactivePowerMVAR = 0;
+        ptr.apparentPowerMVA = 0;
+        ptr.hvCurrentA = 0;
+        ptr.lvCurrentA = 0;
+        ptr.powerFactor = 1.0;
+
+        // Cool down slowly at full precision
+        if (!instantThermal) {
+          ptr.topOilTempC = Math.max(ptr.ambientTempC + 2, ptr.topOilTempC - 0.15);
+          ptr.windingHotSpotTempC = Math.max(ptr.ambientTempC + 4, ptr.windingHotSpotTempC - 0.35);
+        }
+        ptr.coolingStage = 'ONAN';
+      } else {
+        ptr.lvVoltageKV = assigned.lvV;
+        ptr.activePowerMW = assigned.P;
+        ptr.reactivePowerMVAR = assigned.Q;
+        ptr.apparentPowerMVA = Math.sqrt(assigned.P ** 2 + assigned.Q ** 2);
+        ptr.powerFactor = ptr.apparentPowerMVA > 0 ? assigned.P / ptr.apparentPowerMVA : 1.0;
+        ptr.hvCurrentA = bus33KV > 0 ? (ptr.apparentPowerMVA * 1000) / (Math.sqrt(3) * bus33KV) : 0;
+        ptr.lvCurrentA = assigned.lvV > 0 ? (ptr.apparentPowerMVA * 1000) / (Math.sqrt(3) * assigned.lvV) : 0;
+
+        // Thermal model (8 MVA base rating, full precision without step rounding!)
+        const loadRatio = ptr.apparentPowerMVA / txCfg.ratedMVA;
+        const targetTopOil = ptr.ambientTempC + 38 * Math.pow(loadRatio, 0.8);
+
+        if (instantThermal) {
+          ptr.topOilTempC = targetTopOil;
+        } else {
+          ptr.topOilTempC = ptr.topOilTempC + (targetTopOil - ptr.topOilTempC) * 0.10;
+        }
+
+        const targetHotSpot = ptr.topOilTempC + 22 * Math.pow(loadRatio, 1.6);
+        if (instantThermal) {
+          ptr.windingHotSpotTempC = targetHotSpot;
+        } else {
+          ptr.windingHotSpotTempC = ptr.windingHotSpotTempC + (targetHotSpot - ptr.windingHotSpotTempC) * 0.18;
+        }
+
+        // Cooling stages: only ONAN and ONAF
+        if (ptr.topOilTempC > 64 || ptr.windingHotSpotTempC > 82 || loadRatio > 0.75) {
+          ptr.coolingStage = 'ONAF';
+        } else {
+          ptr.coolingStage = 'ONAN';
+        }
+
+        // Raise winding alarm above 95 °C (consistent threshold in message)
+        if (ptr.windingHotSpotTempC > SUBSTATION_INFO.windingHotSpotAlarmC) {
+          const alarmKey = `WTI-${txCfg.id}`;
+          if (!this.emittedAlarms.has(alarmKey)) {
+            this.emittedAlarms.add(alarmKey);
+            this.emitAlarm({
+              id: `ALM-WTI-${Date.now()}-${txCfg.id}`,
+              timestamp: this.state.timestamp,
+              assetId: txCfg.id,
+              assetName: txCfg.name,
+              bayName: txCfg.bayName,
+              severity: 'CRITICAL',
+              status: 'ACTIVE',
+              message: `WTI HIGH WINDING TEMPERATURE: ${txCfg.id} hot-spot ${ptr.windingHotSpotTempC.toFixed(1)} °C exceeds ${SUBSTATION_INFO.windingHotSpotAlarmC} °C alarm threshold. ONAF fans active.`,
+              readingValue: Number(ptr.windingHotSpotTempC.toFixed(1)),
+              readingUnit: '°C',
+            });
+          }
+        }
+      }
+
+      // Update HV and LV breaker currents
+      const hvBrk = this.state.breakers[txCfg.hvBreakerId];
+      if (hvBrk) hvBrk.currentA = hvBrk.state === 'CLOSED' ? ptr.hvCurrentA : 0;
+      const lvBrk = this.state.breakers[txCfg.lvBreakerId];
+      if (lvBrk) lvBrk.currentA = lvBrk.state === 'CLOSED' ? ptr.lvCurrentA : 0;
+    });
+
+    // 8. Incomer and Bus Coupler breaker currents
+    const totalHvCurrentA = TRANSFORMER_CONFIGS.reduce(
+      (sum, tx) => sum + (this.state.transformers[tx.id]?.hvCurrentA || 0),
+      0
+    );
+    const cb331 = this.state.breakers['CB-331'];
+    const cb332 = this.state.breakers['CB-332'];
+    if (cb331) cb331.currentA = inc1Closed ? (inc2Closed ? totalHvCurrentA / 2 : totalHvCurrentA) : 0;
+    if (cb332) cb332.currentA = inc2Closed ? (inc1Closed ? totalHvCurrentA / 2 : totalHvCurrentA) : 0;
+
+    const cb110 = this.state.breakers[BUS_COUPLER_CONFIG.id];
+    if (cb110) {
+      if (couplerClosed && bus11A_Energized && bus11B_Energized) {
+        if (!bus11A_FedByPtr1 && bus11B_FedByPtr2) {
+          const sA = Math.sqrt(sectionP['BUS-11A'] ** 2 + sectionNetQ['BUS-11A'] ** 2);
+          cb110.currentA = (sA * 1000) / (Math.sqrt(3) * bus11KVMap['BUS-11A']);
+        } else if (bus11A_FedByPtr1 && !bus11B_FedByPtr2) {
+          const sB = Math.sqrt(sectionP['BUS-11B'] ** 2 + sectionNetQ['BUS-11B'] ** 2);
+          cb110.currentA = (sB * 1000) / (Math.sqrt(3) * bus11KVMap['BUS-11B']);
+        } else {
+          cb110.currentA = 0;
+        }
+      } else {
+        cb110.currentA = 0;
+      }
+    }
+
+    // 9. Total throughput through transformers
+    const totalMW = Object.values(this.state.transformers).reduce((sum, t) => sum + t.activePowerMW, 0);
+    const totalMVAR = Object.values(this.state.transformers).reduce((sum, t) => sum + t.reactivePowerMVAR, 0);
+    this.state.totalThroughputMW = totalMW;
+    this.state.totalReactivePowerMVAR = totalMVAR;
+
+    // 10. Scenario status note
+    if (scenarioId === 'INCOMER1_FAIL') {
+      if (step < 8) {
+        this.state.scenarioStatusNote = `BUS-33 DEAD — Auto-changeover to CB-332 in ${8 - step} steps (Time compressed for demo)`;
+      } else {
+        this.state.scenarioStatusNote = 'Standby Incomer-2 (CB-332) closed; load restored (Time compressed for demo)';
+      }
+    } else if (scenarioId === 'PTR1_TRIP') {
+      if (step < 5) {
+        this.state.scenarioStatusNote = `PTR-1 tripped — Bus Coupler CB-110 closing in ${5 - step} steps (Time compressed for demo)`;
+      } else {
+        this.state.scenarioStatusNote = 'CB-110 closed; PTR-2 carrying combined load (~9.7 MVA, 121%) (Time compressed for demo)';
+      }
+    } else if (scenarioId === 'PTR2_DGA_RISE') {
+      const ptr2Dga = this.state.transformers['PTR-02']?.dga;
+      this.state.scenarioStatusNote = `PTR-2 DGA rising: CH4 ${ptr2Dga.methaneCH4.toFixed(0)}, C2H4 ${ptr2Dga.ethyleneC2H4.toFixed(0)}, C2H2 ${ptr2Dga.acetyleneC2H2.toFixed(1)} ppm (${ptr2Dga.duvalZone}) (Time compressed for demo)`;
+    } else {
+      const activeSc = FAULT_SCENARIOS.find((s) => s.id === scenarioId);
+      this.state.scenarioStatusNote = activeSc?.description || 'Simulated 33/11 kV telemetry active.';
+    }
   }
 
   private seedInitialHistory() {
     const now = Date.now();
     for (let i = 40; i >= 0; i--) {
       const time = new Date(now - i * 15000).toISOString();
-      const variance = Math.sin(i * 0.3) * 2;
-      this.history.push({
-        timestamp: time,
-        assetId: 'ICT-01',
-        metric: 'windingHotSpotTempC',
-        value: 71.0 + variance,
-        quality: 'GOOD',
+      const variance = Math.sin(i * 0.3) * 1.4;
+      TRANSFORMER_CONFIGS.forEach((tx, idx) => {
+        const ptr = this.state.transformers[tx.id];
+        this.history.push({
+          timestamp: time,
+          assetId: tx.id,
+          metric: 'windingHotSpotTempC',
+          value: ptr.windingHotSpotTempC + variance * (idx === 0 ? 1 : 0.85),
+          quality: 'GOOD',
+        });
+        this.history.push({
+          timestamp: time,
+          assetId: tx.id,
+          metric: 'topOilTempC',
+          value: ptr.topOilTempC + variance * 0.6,
+          quality: 'GOOD',
+        });
+        this.history.push({
+          timestamp: time,
+          assetId: tx.id,
+          metric: 'activePowerMW',
+          value: ptr.activePowerMW + Math.cos(i * 0.4 + idx) * 0.15,
+          quality: 'GOOD',
+        });
       });
+
       this.history.push({
         timestamp: time,
-        assetId: 'ICT-01',
-        metric: 'topOilTempC',
-        value: 57.0 + variance * 0.6,
-        quality: 'GOOD',
-      });
-      this.history.push({
-        timestamp: time,
-        assetId: 'ICT-01',
-        metric: 'activePowerMW',
-        value: 182.0 + Math.cos(i * 0.4) * 8,
-        quality: 'GOOD',
-      });
-      this.history.push({
-        timestamp: time,
-        assetId: 'BUS-400-1',
+        assetId: 'BUS-33',
         metric: 'frequencyHz',
-        value: 50.0 + Math.sin(i * 0.5) * 0.03,
+        value: 50.0 + Math.sin(i * 0.5) * 0.02,
         quality: 'GOOD',
+      });
+      this.history.push({
+        timestamp: time,
+        assetId: 'BUS-33',
+        metric: 'phaseVoltageR_KV',
+        value: 33.2 + Math.cos(i * 0.3) * 0.05,
+        quality: 'GOOD',
+      });
+      this.history.push({
+        timestamp: time,
+        assetId: 'BUS-11A',
+        metric: 'phaseVoltageR_KV',
+        value: 11.05 + Math.sin(i * 0.3) * 0.03,
+        quality: 'GOOD',
+      });
+      this.history.push({
+        timestamp: time,
+        assetId: 'BUS-11B',
+        metric: 'phaseVoltageR_KV',
+        value: 11.05 + Math.cos(i * 0.3) * 0.03,
+        quality: 'GOOD',
+      });
+      FEEDER_CONFIGS.forEach((f, idx) => {
+        const fState = this.state.feeders[f.id];
+        this.history.push({
+          timestamp: time,
+          assetId: f.id,
+          metric: 'currentA',
+          value: fState.currentA + Math.sin(i * 0.4 + idx) * 2.5,
+          quality: 'GOOD',
+        });
       });
     }
   }
@@ -497,64 +756,116 @@ class TelemetryEngine {
   }
 
   public setScenario(scenarioId: string) {
-    this.state.activeScenarioId = scenarioId;
+    // Every scenario change must first reset everything to normal
+    this.emittedAlarms.clear();
+    this.resetAlarmListeners.forEach((fn) => fn());
+
+    const fresh = this.buildInitialNominalState();
+    fresh.activeScenarioId = scenarioId;
+    fresh.scenarioStep = 0;
+    this.state = fresh;
+
     FAULT_SCENARIOS.forEach((sc) => {
       sc.active = sc.id === scenarioId;
     });
 
-    // Immediate scenario effect injection
-    if (scenarioId === 'CB_TRIP_401') {
-      const cb401 = this.state.breakers['CB-401'];
-      if (cb401) {
-        cb401.state = 'OPEN';
-        cb401.operatingCounter += 1;
-        cb401.currentA = 0;
-      }
-      const ict1 = this.state.transformers['ICT-01'];
-      if (ict1) {
-        ict1.activePowerMW = 0;
-        ict1.apparentPowerMVA = 0;
-        ict1.hvCurrentA = 0;
-        ict1.lvCurrentA = 0;
-      }
-      // Redistribute load to ICT-2 and ICT-3
-      if (this.state.transformers['ICT-02']) {
-        this.state.transformers['ICT-02'].activePowerMW = 278;
-        this.state.transformers['ICT-02'].apparentPowerMVA = 281;
-      }
-      if (this.state.transformers['ICT-03']) {
-        this.state.transformers['ICT-03'].activePowerMW = 275;
-        this.state.transformers['ICT-03'].apparentPowerMVA = 278;
-      }
+    const now = this.state.timestamp;
 
+    if (scenarioId === 'COASTAL_SUMMER') {
+      this.state.ambientTempC = 42.5;
+      this.recomputeNetwork(false);
       this.emitAlarm({
-        id: `ALM-${Date.now()}-401`,
-        timestamp: new Date().toISOString(),
-        assetId: 'CB-401',
-        assetName: 'CB 401 (ICT-1 HV Breaker)',
-        bayName: '400 kV ICT-1 Bay',
+        id: `ALM-AMB-${Date.now()}`,
+        timestamp: now,
+        assetId: 'PTR-01',
+        assetName: '8 MVA PTR-1 & PTR-2 (33/11 kV)',
+        bayName: 'Substation Yard Weather',
+        severity: 'WARNING',
+        status: 'ACTIVE',
+        message: 'HIGH COASTAL AMBIENT: Yard temperature at 42.5 °C. ONAF cooling fans staged for PTR-1 and PTR-2.',
+        readingValue: 42.5,
+        readingUnit: '°C',
+      });
+    } else if (scenarioId === 'OVERLOAD_PTR1') {
+      this.recomputeNetwork(false);
+    } else if (scenarioId === 'INCOMER1_FAIL') {
+      const cb331 = this.state.breakers['CB-331'];
+      if (cb331) {
+        cb331.state = 'OPEN';
+        cb331.operatingCounter += 1;
+      }
+      this.recomputeNetwork(false);
+      this.emitAlarm({
+        id: `ALM-INC1-${Date.now()}`,
+        timestamp: now,
+        assetId: 'CB-331',
+        assetName: 'CB-331 (33 kV Incomer-1 VCB)',
+        bayName: '33 kV Incomer-1 Bay',
         severity: 'CRITICAL',
         status: 'ACTIVE',
-        message: 'PROTECTION TRIP: Distance Zone-1 / Overcurrent Relay 86 Operated. CB-401 Tripped Open.',
+        message:
+          '33 kV INCOMER-1 TRIP: Overcurrent / Earth Fault relay operated. CB-331 opened, BUS-33 dead. Standby CB-332 changeover armed (Time compressed for demo).',
       });
-    } else if (scenarioId === 'NORMAL') {
-      const cb401 = this.state.breakers['CB-401'];
-      if (cb401) cb401.state = 'CLOSED';
-      const cb404 = this.state.breakers['CB-404'];
-      if (cb404) cb404.sf6PressureBar = 6.0;
-      this.state.quality = 'GOOD';
-      this.state.ambientTempC = 34.2;
-    } else if (scenarioId === 'SF6_LEAK_404') {
+    } else if (scenarioId === 'PTR1_TRIP') {
+      const cb333 = this.state.breakers['CB-333'];
+      const cb111 = this.state.breakers['CB-111'];
+      if (cb333) {
+        cb333.state = 'OPEN';
+        cb333.operatingCounter += 1;
+      }
+      if (cb111) {
+        cb111.state = 'OPEN';
+        cb111.operatingCounter += 1;
+      }
+      this.recomputeNetwork(false);
       this.emitAlarm({
-        id: `ALM-${Date.now()}-SF6`,
-        timestamp: new Date().toISOString(),
-        assetId: 'CB-404',
-        assetName: 'CB 404 (400 kV VTPS Feeder-1)',
-        bayName: '400 kV VTPS Feeder-1 Bay',
+        id: `ALM-PTR1-${Date.now()}`,
+        timestamp: now,
+        assetId: 'PTR-01',
+        assetName: '8 MVA PTR-1 (33/11 kV)',
+        bayName: '33 kV PTR-1 HV Bay',
+        severity: 'CRITICAL',
+        status: 'ACTIVE',
+        message:
+          'PROTECTION TRIP: PTR-01 Buchholz / Overcurrent relay operated. CB-333 and CB-111 tripped open. Bus Coupler CB-110 auto-transfer pending (Time compressed for demo).',
+      });
+    } else if (scenarioId === 'FEEDER_F5_TRIP') {
+      const cbF5 = this.state.breakers['CB-F5'];
+      if (cbF5) {
+        cbF5.state = 'OPEN';
+        cbF5.operatingCounter += 1;
+      }
+      this.recomputeNetwork(false);
+      this.emitAlarm({
+        id: `ALM-F5-${Date.now()}`,
+        timestamp: now,
+        assetId: 'CB-F5',
+        assetName: 'CB-F5 (F5 Agriculture)',
+        bayName: '11 kV Section B · F5 Agriculture Bay',
         severity: 'MAJOR',
         status: 'ACTIVE',
-        message: 'SF6 GAS LOW PRESSURE STAGE-1 WARNING: Current pressure 5.42 bar (Alarm threshold 5.50 bar).',
+        message:
+          'EARTH FAULT TRIP: 11 kV Feeder F5 (Agriculture) Earth Fault (50N/51N) relay operated. CB-F5 tripped open; feeder load dropped to 0 MW.',
       });
+    } else if (scenarioId === 'PTR2_DGA_RISE') {
+      this.recomputeNetwork(false);
+    } else if (scenarioId === 'RTU_COMM_LOSS') {
+      this.state.quality = 'COMM_FAIL';
+      this.recomputeNetwork(false);
+      this.emitAlarm({
+        id: `ALM-RTU-${Date.now()}`,
+        timestamp: now,
+        assetId: 'BUS-33',
+        assetName: 'Unmanned Substation RTU (REF-01)',
+        bayName: 'SCADA Telemetry Interface',
+        severity: 'CRITICAL',
+        status: 'ACTIVE',
+        message:
+          'RTU COMMUNICATION LOSS: IEC 60870-5-104 SCADA telemetry link to Control Centre dropped. Points flagged COMM_FAIL / STALE.',
+      });
+    } else {
+      // NORMAL
+      this.recomputeNetwork(false);
     }
 
     this.notify();
@@ -562,118 +873,135 @@ class TelemetryEngine {
 
   private stepSimulation() {
     this.simStep++;
+    this.state.scenarioStep++;
     const now = new Date().toISOString();
     this.state.timestamp = now;
 
-    // Small stochastic drift on frequency (Indian Grid 50 Hz tight band)
+    // Grid frequency around 50.00 Hz
     const freqNoise = (Math.random() - 0.5) * 0.015;
-    this.state.gridFrequencyHz = Number((50.0 + Math.sin(this.simStep * 0.1) * 0.02 + freqNoise).toFixed(3));
+    this.state.gridFrequencyHz = 50.0 + Math.sin(this.simStep * 0.1) * 0.02 + freqNoise;
 
-    // Handle Ambient Temperature
-    if (this.state.activeScenarioId === 'HEATWAVE') {
-      this.state.ambientTempC = 43.5 + Math.sin(this.simStep * 0.05) * 1.0;
+    // Ambient temperature
+    if (this.state.activeScenarioId === 'COASTAL_SUMMER') {
+      this.state.ambientTempC = 42.5 + Math.sin(this.simStep * 0.08) * 0.3;
     } else {
-      this.state.ambientTempC = 34.0 + Math.sin(this.simStep * 0.05) * 0.5;
+      this.state.ambientTempC = SUBSTATION_INFO.normalAmbientTempC + Math.sin(this.simStep * 0.05) * 0.25;
     }
 
-    // Handle Comm failure scenario
-    if (this.state.activeScenarioId === 'COMM_FAILURE_220') {
-      this.state.quality = this.simStep % 4 === 0 ? 'COMM_FAIL' : 'STALE';
+    // RTU communication loss quality cycling
+    if (this.state.activeScenarioId === 'RTU_COMM_LOSS') {
+      this.state.quality = this.simStep % 4 === 0 ? 'STALE' : 'COMM_FAIL';
     } else {
       this.state.quality = 'GOOD';
     }
 
-    // Update Transformers
-    Object.entries(this.state.transformers).forEach(([ictId, ict]) => {
-      ict.ambientTempC = this.state.ambientTempC;
-
-      // Check if breaker is open (e.g. CB-401 trip)
-      const isTripped = (ictId === 'ICT-01' && this.state.breakers['CB-401']?.state === 'OPEN');
-
-      if (isTripped) {
-        ict.activePowerMW = 0;
-        ict.apparentPowerMVA = 0;
-        ict.hvCurrentA = 0;
-        ict.lvCurrentA = 0;
-        // Cool down slowly
-        ict.topOilTempC = Math.max(ict.ambientTempC + 2, ict.topOilTempC - 0.05);
-        ict.windingHotSpotTempC = Math.max(ict.ambientTempC + 4, ict.windingHotSpotTempC - 0.15);
-        ict.coolingStage = 'ONAN';
-      } else {
-        // Load modulation
-        let targetLoadMW = 185 + Math.sin(this.simStep * 0.08 + (ictId === 'ICT-02' ? 1 : 2)) * 6;
-
-        if (this.state.activeScenarioId === 'OVERLOAD_ICT1' && ictId === 'ICT-01') {
-          targetLoadMW = 338; // ~107% of 315 MVA rating
-        } else if (this.state.breakers['CB-401']?.state === 'OPEN' && ictId !== 'ICT-01') {
-          targetLoadMW = 275 + Math.sin(this.simStep * 0.05) * 4;
-        }
-
-        ict.activePowerMW = Number(targetLoadMW.toFixed(1));
-        ict.reactivePowerMVAR = Number((targetLoadMW * 0.16).toFixed(1));
-        ict.apparentPowerMVA = Number(Math.sqrt(ict.activePowerMW ** 2 + ict.reactivePowerMVAR ** 2).toFixed(1));
-        ict.hvCurrentA = Number(((ict.apparentPowerMVA * 1000) / (Math.sqrt(3) * 402)).toFixed(1));
-        ict.lvCurrentA = Number(((ict.apparentPowerMVA * 1000) / (Math.sqrt(3) * 221.8)).toFixed(1));
-
-        // Thermal calculation based on load ratio L = S / S_rated
-        const loadRatio = ict.apparentPowerMVA / 315;
-        // Target Top Oil = Ambient + 38 * (loadRatio)^0.8
-        const targetTopOil = ict.ambientTempC + 38 * Math.pow(loadRatio, 0.8);
-        // First order lag
-        ict.topOilTempC = Number((ict.topOilTempC + (targetTopOil - ict.topOilTempC) * 0.02).toFixed(1));
-
-        // Winding Hot-spot = Top Oil + 22 * (loadRatio)^1.6
-        const targetHotSpot = ict.topOilTempC + 22 * Math.pow(loadRatio, 1.6);
-        ict.windingHotSpotTempC = Number((ict.windingHotSpotTempC + (targetHotSpot - ict.windingHotSpotTempC) * 0.05).toFixed(1));
-
-        // Automated cooling fan stage control
-        if (ict.topOilTempC > 74 || ict.windingHotSpotTempC > 95) {
-          ict.coolingStage = 'ONAF2';
-        } else if (ict.topOilTempC > 64 || ict.windingHotSpotTempC > 82) {
-          ict.coolingStage = 'ONAF1';
-        } else {
-          ict.coolingStage = 'ONAN';
-        }
-
-        // Trigger alarm if hot spot exceeds 100°C
-        if (ict.windingHotSpotTempC > 100 && this.simStep % 30 === 0) {
-          this.emitAlarm({
-            id: `ALM-TH-${Date.now()}-${ictId}`,
-            timestamp: now,
-            assetId: ictId,
-            assetName: `315 MVA ${ictId}`,
-            bayName: `400 kV ${ictId} Bay`,
-            severity: 'MAJOR',
-            status: 'ACTIVE',
-            message: `HIGH WINDING TEMPERATURE: ${ict.windingHotSpotTempC}°C exceeds 98°C alarm threshold. ONAF fans active.`,
-            readingValue: ict.windingHotSpotTempC,
-            readingUnit: '°C',
-          });
-        }
-      }
-
-      // Record in history buffer
-      this.recordHistory(now, ictId, 'windingHotSpotTempC', ict.windingHotSpotTempC);
-      this.recordHistory(now, ictId, 'topOilTempC', ict.topOilTempC);
-      this.recordHistory(now, ictId, 'activePowerMW', ict.activePowerMW);
-    });
-
-    // Update SF6 leakage scenario
-    if (this.state.activeScenarioId === 'SF6_LEAK_404') {
-      const cb404 = this.state.breakers['CB-404'];
-      if (cb404 && cb404.sf6PressureBar > 5.15) {
-        cb404.sf6PressureBar = Number((cb404.sf6PressureBar - 0.02).toFixed(2));
+    // Scenario d: 33 kV Incomer-1 failure -> CB-332 closes after 8 steps
+    if (this.state.activeScenarioId === 'INCOMER1_FAIL' && this.state.scenarioStep === 8) {
+      const cb332 = this.state.breakers['CB-332'];
+      if (cb332 && cb332.state === 'OPEN') {
+        cb332.state = 'CLOSED';
+        cb332.operatingCounter += 1;
+        this.emitAlarm({
+          id: `ALM-INC2-${Date.now()}`,
+          timestamp: now,
+          assetId: 'CB-332',
+          assetName: 'CB-332 (33 kV Incomer-2 VCB)',
+          bayName: '33 kV Incomer-2 Bay',
+          severity: 'INFO',
+          status: 'ACTIVE',
+          message:
+            'AUTO-CHANGEOVER COMPLETE: Standby 33 kV Incomer-2 (CB-332) closed after outage sequence; substation load restored (Time compressed for demo).',
+        });
       }
     }
 
-    // Update total throughput
-    const activeMW = Object.values(this.state.transformers).reduce((sum, t) => sum + t.activePowerMW, 0);
-    const reactiveMVAR = Object.values(this.state.transformers).reduce((sum, t) => sum + t.reactivePowerMVAR, 0);
-    this.state.totalThroughputMW = Number(activeMW.toFixed(1));
-    this.state.totalReactivePowerMVAR = Number(reactiveMVAR.toFixed(1));
+    // Scenario e: PTR-1 trip -> CB-110 closes after 5 steps
+    if (this.state.activeScenarioId === 'PTR1_TRIP' && this.state.scenarioStep === 5) {
+      const cb110 = this.state.breakers[BUS_COUPLER_CONFIG.id];
+      if (cb110 && cb110.state === 'OPEN') {
+        cb110.state = 'CLOSED';
+        cb110.operatingCounter += 1;
+        this.emitAlarm({
+          id: `ALM-CPL-${Date.now()}`,
+          timestamp: now,
+          assetId: 'CB-110',
+          assetName: 'CB-110 (11 kV Bus Coupler VCB)',
+          bayName: '11 kV Bus Coupler & Sections',
+          severity: 'WARNING',
+          status: 'ACTIVE',
+          message:
+            'BUS COUPLER CLOSED: CB-110 closed to feed Section A from PTR-02. PTR-02 loading ~9.7 MVA (121% overload) (Time compressed for demo).',
+        });
+      }
+    }
 
-    // Record bus frequency in history
-    this.recordHistory(now, 'BUS-400-1', 'frequencyHz', this.state.gridFrequencyHz);
+    // Scenario g: PTR-2 oil gas rise (CH4 -> 120, C2H4 -> 90, C2H2 -> 2 ppm)
+    if (this.state.activeScenarioId === 'PTR2_DGA_RISE') {
+      const ptr2 = this.state.transformers['PTR-02'];
+      if (ptr2) {
+        const dga = ptr2.dga;
+        dga.methaneCH4 = Math.min(120, dga.methaneCH4 + 5.1);
+        dga.ethyleneC2H4 = Math.min(90, dga.ethyleneC2H4 + 4.3);
+        dga.acetyleneC2H2 = Math.min(2.0, dga.acetyleneC2H2 + 0.09);
+        dga.hydrogenH2 = Math.min(82, dga.hydrogenH2 + 2.9);
+        dga.ethaneC2H6 = Math.min(44, dga.ethaneC2H6 + 1.6);
+        dga.totalCombustibleGas =
+          dga.hydrogenH2 +
+          dga.methaneCH4 +
+          dga.acetyleneC2H2 +
+          dga.ethyleneC2H4 +
+          dga.ethaneC2H6 +
+          dga.carbonMonoxideCO;
+
+        const progress = Math.min(1, (dga.ethyleneC2H4 - 4) / (90 - 4));
+        ptr2.healthIndexScore = Math.round(91 - progress * 39); // Drops from 91 down to 52
+
+        if (dga.ethyleneC2H4 >= 35 || dga.methaneCH4 >= 75) {
+          const duval = classifyDuvalTriangle1(dga.methaneCH4, dga.ethyleneC2H4, dga.acetyleneC2H2);
+          dga.duvalZone = duval.zone;
+          dga.duvalDiagnosis = duval.diagnosis;
+        }
+
+        if (dga.methaneCH4 >= 100 || dga.ethyleneC2H4 >= 70) {
+          const alarmKey = 'DGA-PTR-02';
+          if (!this.emittedAlarms.has(alarmKey)) {
+            this.emittedAlarms.add(alarmKey);
+            this.emitAlarm({
+              id: `ALM-DGA-${Date.now()}`,
+              timestamp: now,
+              assetId: 'PTR-02',
+              assetName: '8 MVA PTR-2 (33/11 kV)',
+              bayName: '33 kV PTR-2 HV Bay',
+              severity: 'MAJOR',
+              status: 'ACTIVE',
+              message: `DGA GAS RISE ALARM (PTR-02): CH4=${dga.methaneCH4.toFixed(0)} ppm, C2H4=${dga.ethyleneC2H4.toFixed(0)} ppm, C2H2=${dga.acetyleneC2H2.toFixed(1)} ppm. Duval Triangle 1 ${dga.duvalDiagnosis}; Health Index ${ptr2.healthIndexScore}/100.`,
+              readingValue: Number(dga.ethyleneC2H4.toFixed(1)),
+              readingUnit: 'ppm',
+            });
+          }
+        }
+      }
+    }
+
+    // Recompute electrical network & thermal evolution
+    this.recomputeNetwork(true);
+
+    // Record history buffers
+    TRANSFORMER_CONFIGS.forEach((tx) => {
+      const ptr = this.state.transformers[tx.id];
+      this.recordHistory(now, tx.id, 'windingHotSpotTempC', ptr.windingHotSpotTempC);
+      this.recordHistory(now, tx.id, 'topOilTempC', ptr.topOilTempC);
+      this.recordHistory(now, tx.id, 'activePowerMW', ptr.activePowerMW);
+    });
+    this.recordHistory(now, 'BUS-33', 'frequencyHz', this.state.gridFrequencyHz);
+    BUSBAR_CONFIGS.forEach((b) => {
+      const bus = this.state.busbars[b.id];
+      this.recordHistory(now, b.id, 'phaseVoltageR_KV', bus.phaseVoltageR_KV);
+    });
+    FEEDER_CONFIGS.forEach((f) => {
+      const fState = this.state.feeders[f.id];
+      this.recordHistory(now, f.id, 'currentA', fState.currentA);
+    });
 
     this.notify();
   }
@@ -687,7 +1015,6 @@ class TelemetryEngine {
       quality: this.state.quality,
     });
 
-    // Trim ring buffer
     const filteredCount = this.history.filter((h) => h.assetId === assetId && h.metric === metric).length;
     if (filteredCount > this.maxHistoryPerMetric) {
       const firstIdx = this.history.findIndex((h) => h.assetId === assetId && h.metric === metric);
@@ -721,6 +1048,13 @@ class TelemetryEngine {
     this.alarmListeners.push(fn);
     return () => {
       this.alarmListeners = this.alarmListeners.filter((l) => l !== fn);
+    };
+  }
+
+  public onResetAlarms(fn: () => void): () => void {
+    this.resetAlarmListeners.push(fn);
+    return () => {
+      this.resetAlarmListeners = this.resetAlarmListeners.filter((l) => l !== fn);
     };
   }
 

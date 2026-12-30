@@ -1,11 +1,13 @@
 /**
- * SAT-TWIN: Configurable Asset Inventory & Bay Registry
- * Allows engineers to inspect, search, filter, and dynamically add/edit substation assets and ratings.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Configurable Asset Inventory & Bay Registry
+ * All initial bays & equipment come from src/config/siteData.ts.
  */
 
 import React, { useState } from 'react';
-import { SubstationAsset, SubstationBay, AssetType } from '../types/substation';
-import { Layers, Plus, Search, Filter, Edit, Check, X, ShieldAlert } from 'lucide-react';
+import { SubstationAsset, SubstationBay, AssetType, VoltageLevel } from '../types/substation';
+import { SUBSTATION_INFO } from '../config/siteData';
+import { Plus, Search, Edit, Check, X } from 'lucide-react';
 
 interface AssetInventoryProps {
   assets: SubstationAsset[];
@@ -29,12 +31,11 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
   const [editRating, setEditRating] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
 
-  // New asset form state
   const [newId, setNewId] = useState('');
   const [newName, setNewName] = useState('');
-  const [newBayId, setNewBayId] = useState(bays[0]?.id || 'BAY-401');
+  const [newBayId, setNewBayId] = useState(bays[0]?.id || 'BAY-33-INC1');
   const [newType, setNewType] = useState<AssetType>('CIRCUIT_BREAKER');
-  const [newVoltage, setNewVoltage] = useState<'400kV' | '220kV'>('400kV');
+  const [newVoltage, setNewVoltage] = useState<VoltageLevel>('11kV');
   const [newRating, setNewRating] = useState('');
 
   const filteredAssets = assets.filter((a) => {
@@ -60,7 +61,7 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
     onUpdateAsset({
       ...asset,
       ratingSpecification: editRating,
-      isProvisional: false, // Marked as verified by user edit
+      isProvisional: false,
     });
     setEditingAssetId(null);
   };
@@ -77,9 +78,9 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
       voltageLevel: newVoltage,
       type: newType,
       isProvisional: true,
-      ratingSpecification: newRating || 'Configured via SAT-TWIN registry',
+      ratingSpecification: newRating || `Configured in ${SUBSTATION_INFO.publicIdentifier} Registry (Provisional)`,
       position3D: [0, 0, 0],
-      sldCoordinates: { x: 500, y: 300 },
+      sldCoordinates: { x: 600, y: 300 },
       telemetryPoints: {},
     };
     onAddAsset(asset);
@@ -94,7 +95,6 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
       {/* Top Controls & Add Button */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
         <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
-          {/* Search Box */}
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
             <input
@@ -106,29 +106,29 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
             />
           </div>
 
-          {/* Voltage Level */}
           <select
+            aria-label="Filter by voltage level"
             value={voltageFilter}
             onChange={(e) => setVoltageFilter(e.target.value)}
             className="min-h-[44px] bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500"
           >
             <option value="ALL">All Voltage Levels</option>
-            <option value="400kV">400 kV (EHV)</option>
-            <option value="220kV">220 kV (HV)</option>
+            <option value="33kV">33 kV (Primary / Incomer)</option>
+            <option value="11kV">11 kV (Distribution / Feeders)</option>
           </select>
 
-          {/* Asset Type */}
           <select
+            aria-label="Filter by asset type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="min-h-[44px] bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500"
           >
             <option value="ALL">All Asset Types</option>
-            <option value="POWER_TRANSFORMER">Power Transformers</option>
-            <option value="CIRCUIT_BREAKER">Circuit Breakers</option>
-            <option value="DISCONNECTOR">Disconnectors / Isolators</option>
+            <option value="POWER_TRANSFORMER">Power Transformers (8 MVA)</option>
+            <option value="STATION_TRANSFORMER">Station Transformer (100 kVA)</option>
+            <option value="CIRCUIT_BREAKER">Vacuum Circuit Breakers</option>
+            <option value="CAPACITOR_BANK">Capacitor Banks (1 MVAR)</option>
             <option value="BUSBAR">Busbars</option>
-            <option value="SHUNT_REACTOR">Shunt Reactors</option>
           </select>
         </div>
 
@@ -140,7 +140,7 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
         </button>
       </div>
 
-      {/* Asset Table with touch horizontal scrolling */}
+      {/* Asset Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
         <div className="w-full overflow-x-auto touch-scroll">
           <table className="w-full text-left border-collapse text-xs min-w-[750px]">
@@ -166,7 +166,7 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
                     <td className="p-3">
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] ${
-                          asset.voltageLevel === '400kV'
+                          asset.voltageLevel === '33kV'
                             ? 'bg-amber-950 text-amber-300 border border-amber-800'
                             : 'bg-cyan-950 text-cyan-300 border border-cyan-800'
                         }`}
@@ -244,11 +244,10 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
         </div>
       </div>
 
-      {/* Add Asset Modal (Bottom-sheet on mobile) */}
+      {/* Add Asset Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in duration-150">
           <div className="bg-slate-900 border-t sm:border border-slate-700 rounded-t-2xl sm:rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col p-4 sm:p-5 space-y-4 shadow-2xl overflow-y-auto touch-scroll">
-            {/* Drag Handle Indicator */}
             <div className="sm:hidden -mt-2 pb-1 flex justify-center">
               <div className="w-12 h-1.5 bg-slate-700 rounded-full" />
             </div>
@@ -266,14 +265,14 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
 
             <form onSubmit={handleCreateAsset} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">Equipment Identifier (e.g. CB-408, TR-AUX):</label>
+                <label className="block text-slate-400 mb-1 font-medium">Equipment Identifier (e.g. CB-F7, CAP-03):</label>
                 <input
                   type="text"
                   required
                   value={newId}
                   onChange={(e) => setNewId(e.target.value)}
                   className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white font-mono focus:border-emerald-500 focus:outline-none"
-                  placeholder="CB-408"
+                  placeholder="CB-F7"
                 />
               </div>
 
@@ -285,11 +284,11 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
-                  placeholder="CB 408 (400 kV Future Tie Breaker)"
+                  placeholder="CB-F7 (11 kV Spare Feeder VCB)"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-400 mb-1 font-medium">Substation Bay:</label>
                   <select
@@ -309,11 +308,26 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
                   <label className="block text-slate-400 mb-1 font-medium">Voltage Level:</label>
                   <select
                     value={newVoltage}
-                    onChange={(e) => setNewVoltage(e.target.value as any)}
+                    onChange={(e) => setNewVoltage(e.target.value as VoltageLevel)}
                     className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
                   >
-                    <option value="400kV">400 kV</option>
-                    <option value="220kV">220 kV</option>
+                    <option value="33kV">33 kV</option>
+                    <option value="11kV">11 kV</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 mb-1 font-medium">Asset Type:</label>
+                  <select
+                    value={newType}
+                    onChange={(e) => setNewType(e.target.value as AssetType)}
+                    className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="CIRCUIT_BREAKER">Vacuum Breaker</option>
+                    <option value="POWER_TRANSFORMER">Power Transformer</option>
+                    <option value="CAPACITOR_BANK">Capacitor Bank</option>
+                    <option value="STATION_TRANSFORMER">Station Transformer</option>
+                    <option value="BUSBAR">Busbar</option>
                   </select>
                 </div>
               </div>
@@ -325,7 +339,7 @@ export const AssetInventory: React.FC<AssetInventoryProps> = ({
                   value={newRating}
                   onChange={(e) => setNewRating(e.target.value)}
                   className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
-                  placeholder="420 kV, 3150 A, 50 kA, SF6 Live Tank"
+                  placeholder="12 kV, 800 A, 25 kA, Outdoor Vacuum Breaker (Provisional)"
                 />
               </div>
 

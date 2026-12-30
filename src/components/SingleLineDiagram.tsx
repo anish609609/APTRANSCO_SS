@@ -1,15 +1,24 @@
 /**
- * SAT-TWIN: Interactive Vector Single-Line Diagram (SLD)
- * Mobile & Touch Optimized
- * Conforms to IEC 60617 / IEEE standard electrical substation symbology.
- * Displays 400 kV and 220 kV busbars, bays, circuit breakers, isolators,
- * power transformers, and bus reactor with live telemetry overlays.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Interactive Vector Single-Line Diagram (SLD)
+ * Mobile & Touch Optimized, IEC 60617 symbology.
+ * Displays 33 kV single bus (top) and 11 kV split bus A/B with coupler (bottom),
+ * dead sections in grey, and explicit filterUnits="userSpaceOnUse" busbar glow.
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { TelemetryState } from '../services/telemetryEngine';
 import { SubstationAsset } from '../types/substation';
-import { ZoomIn, ZoomOut, RotateCcw, Info, Move } from 'lucide-react';
+import {
+  TRANSFORMER_CONFIGS,
+  INCOMER_CONFIGS,
+  FEEDER_CONFIGS,
+  CAPACITOR_CONFIGS,
+  STATION_TRANSFORMER_CONFIG,
+  BUS_COUPLER_CONFIG,
+  SUBSTATION_INFO,
+} from '../config/siteData';
+import { ZoomIn, ZoomOut, RotateCcw, Info } from 'lucide-react';
 
 interface SLDProps {
   telemetry: TelemetryState;
@@ -22,7 +31,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
   telemetry,
   onSelectAsset,
   selectedAssetId,
-  assets,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -31,7 +39,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
   const hasMovedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Touch tracking state for mobile pinch-to-zoom & pan
   const touchState = useRef({
     isTracking: false,
     isPinching: false,
@@ -39,7 +46,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
     startY: 0,
     lastX: 0,
     lastY: 0,
-    startTime: 0,
     initialDistance: 0,
     initialZoom: 1,
     initialPan: { x: 0, y: 0 },
@@ -68,7 +74,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
     }, 50);
   };
 
-  // Mobile Touch Gestures: Pan & Pinch-to-Zoom
   const handleTouchStart = (e: React.TouchEvent) => {
     const ts = touchState.current;
     if (e.touches.length === 1) {
@@ -79,7 +84,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
       ts.startY = t.clientY;
       ts.lastX = t.clientX;
       ts.lastY = t.clientY;
-      ts.startTime = Date.now();
       ts.initialPan = { ...pan };
       hasMovedRef.current = false;
     } else if (e.touches.length === 2) {
@@ -105,45 +109,29 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
       const t = e.touches[0];
       const dx = t.clientX - ts.lastX;
       const dy = t.clientY - ts.lastY;
-      const totalMoved = Math.hypot(t.clientX - ts.startX, t.clientY - ts.startY);
-
-      if (totalMoved > 6) {
+      if (Math.hypot(t.clientX - ts.startX, t.clientY - ts.startY) > 6) {
         hasMovedRef.current = true;
       }
-
       ts.lastX = t.clientX;
       ts.lastY = t.clientY;
-
-      setPan((prev) => ({
-        x: prev.x + dx,
-        y: prev.y + dy,
-      }));
+      setPan((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
     } else if (e.touches.length === 2 && ts.isPinching) {
       const t1 = e.touches[0];
       const t2 = e.touches[1];
       const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
       const midX = (t1.clientX + t2.clientX) / 2;
       const midY = (t1.clientY + t2.clientY) / 2;
-
       hasMovedRef.current = true;
 
-      // Update zoom
       if (ts.initialDistance > 0 && currentDist > 0) {
         const factor = currentDist / ts.initialDistance;
-        const newZoom = Math.max(0.5, Math.min(2.5, ts.initialZoom * factor));
-        setZoom(newZoom);
+        setZoom(Math.max(0.5, Math.min(2.5, ts.initialZoom * factor)));
       }
-
-      // Update pan with 2 fingers
       const panDx = midX - ts.lastX;
       const panDy = midY - ts.lastY;
       ts.lastX = midX;
       ts.lastY = midY;
-
-      setPan((prev) => ({
-        x: prev.x + panDx,
-        y: prev.y + panDy,
-      }));
+      setPan((prev) => ({ x: prev.x + panDx, y: prev.y + panDy }));
     }
   };
 
@@ -155,7 +143,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
         hasMovedRef.current = false;
       }, 80);
     } else if (e.touches.length === 1) {
-      // Switched from pinch to 1 finger
       const t = e.touches[0];
       touchState.current.isTracking = true;
       touchState.current.isPinching = false;
@@ -169,31 +156,50 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
     onSelectAsset(assetId);
   };
 
-  // Helper colors
-  const COLOR_400KV = '#f97316'; // Orange for 400 kV
-  const COLOR_220KV = '#06b6d4'; // Cyan for 220 kV
-  const COLOR_33KV = '#a855f7';  // Purple for 33 kV tertiary
-  const COLOR_DEENERGIZED = '#64748b';
+  const COLOR_33KV = '#f97316';
+  const COLOR_11KV = '#06b6d4';
+  const COLOR_DEAD = '#64748b';
 
   const getCbColor = (state: string) => {
-    // Utility electrical convention: RED = CLOSED (Energized/Live), GREEN = OPEN (Isolated/Safe)
     if (state === 'CLOSED') return '#ef4444';
     if (state === 'OPEN') return '#10b981';
     return '#eab308';
   };
 
+  const bus33 = telemetry.busbars['BUS-33'];
+  const bus11A = telemetry.busbars['BUS-11A'];
+  const bus11B = telemetry.busbars['BUS-11B'];
+  const bus33En = Boolean(bus33?.energized);
+  const bus11AEn = Boolean(bus11A?.energized);
+  const bus11BEn = Boolean(bus11B?.energized);
+  const cb110State = telemetry.breakers[BUS_COUPLER_CONFIG.id]?.state || 'OPEN';
+
+  const incomerX = [360, 840];
+  const ptrX = [360, 840];
+  const sectionAFeederX = [195, 295, 395];
+  const sectionBFeederX = [705, 825, 945];
+  const capX = [505, 1075];
+
   return (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100 select-none overflow-hidden relative" style={{ touchAction: 'none' }}>
+    <div
+      className="flex flex-col h-full bg-slate-950 text-slate-100 select-none overflow-hidden relative"
+      style={{ touchAction: 'none' }}
+    >
       {/* Top SLD Legend & Tooling */}
       <div className="bg-slate-900/95 border-b border-slate-800 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-4 z-10 text-xs shadow-md">
         <div className="flex items-center gap-2 sm:gap-4 flex-wrap">
-          <span className="font-semibold text-slate-200 text-xs sm:text-sm">Single-Line Diagram (SLD)</span>
+          <span className="font-semibold text-slate-200 text-xs sm:text-sm">
+            Single-Line Diagram ({SUBSTATION_INFO.publicIdentifier})
+          </span>
           <div className="flex items-center gap-2.5 sm:gap-3 font-mono text-[10px] sm:text-[11px] overflow-x-auto py-0.5">
             <span className="flex items-center gap-1 shrink-0">
-              <span className="w-2.5 sm:w-3 h-1 bg-[#f97316] rounded-sm"></span> 400 kV Bus
+              <span className="w-2.5 sm:w-3 h-1 bg-[#f97316] rounded-sm"></span> 33 kV Live
             </span>
             <span className="flex items-center gap-1 shrink-0">
-              <span className="w-2.5 sm:w-3 h-1 bg-[#06b6d4] rounded-sm"></span> 220 kV Bus
+              <span className="w-2.5 sm:w-3 h-1 bg-[#06b6d4] rounded-sm"></span> 11 kV Live
+            </span>
+            <span className="flex items-center gap-1 shrink-0">
+              <span className="w-2.5 sm:w-3 h-1 bg-[#64748b] rounded-sm"></span> Dead
             </span>
             <span className="flex items-center gap-1 shrink-0">
               <span className="w-2 sm:w-2.5 h-2 sm:h-2.5 bg-[#ef4444] border border-white/40"></span> Closed
@@ -204,7 +210,6 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
           </div>
         </div>
 
-        {/* Zoom & Pan Controls (Min 44x44px touch targets on mobile) */}
         <div className="flex items-center gap-1 sm:gap-2">
           <button
             onClick={() => setZoom((z) => Math.min(z + 0.2, 2.5))}
@@ -239,7 +244,7 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
         </div>
       </div>
 
-      {/* Main SVG Canvas with touch & mouse pan/zoom */}
+      {/* Main SVG Canvas */}
       <div
         ref={containerRef}
         className="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing overflow-hidden bg-radial from-slate-900 to-slate-950"
@@ -254,7 +259,7 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
         style={{ touchAction: 'none' }}
       >
         <svg
-          viewBox="0 0 1200 600"
+          viewBox="0 0 1200 660"
           className="w-full h-full origin-center"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -263,371 +268,242 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
           }}
         >
           <defs>
-            <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <pattern id="sld-grid" width="40" height="40" patternUnits="userSpaceOnUse">
               <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="0.5" />
             </pattern>
-            {/* Filter glow */}
-            <filter id="glow-400" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
+            {/* Explicit userSpaceOnUse bounds prevent zero-height bounding box clipping on horizontal busbars */}
+            <filter id="glow-bus" filterUnits="userSpaceOnUse" x="0" y="0" width="1200" height="660">
+              <feGaussianBlur stdDeviation="2.5" result="blur" />
               <feComposite in="SourceGraphic" in2="blur" operator="over" />
             </filter>
           </defs>
 
-          {/* Background Grid */}
-          <rect width="1200" height="600" fill="url(#grid)" />
+          <rect width="1200" height="660" fill="url(#sld-grid)" />
 
           {/* ==================================================== */}
-          {/* 400 kV SECTION                                       */}
+          {/* 33 kV SECTION (TOP)                                  */}
           {/* ==================================================== */}
-          <text x="50" y="55" fill="#f97316" fontSize="14" fontWeight="bold" fontFamily="monospace">
-            400 kV MAIN SWITCHYARD (NOMINAL 400 kV)
+          <text x="50" y="26" fill={bus33En ? COLOR_33KV : COLOR_DEAD} fontSize="13" fontWeight="bold" fontFamily="monospace">
+            33 kV INCOMING &amp; SINGLE BUSBAR (PROVISIONAL)
           </text>
 
-          {/* 400 kV Bus 1 with generous touch hit-line */}
-          <g
-            className="cursor-pointer group"
-            onClick={() => handleAssetClick('BUS-400-1')}
-          >
-            {/* Invisible large touch target line */}
-            <line x1="70" y1="85" x2="1140" y2="85" stroke="transparent" strokeWidth="32" pointerEvents="stroke" />
-            <line
-              x1="70"
-              y1="85"
-              x2="1140"
-              y2="85"
-              stroke={COLOR_400KV}
-              strokeWidth={selectedAssetId === 'BUS-400-1' ? '6' : '4'}
-              filter="url(#glow-400)"
-            />
-            <text x="80" y="78" fill="#f97316" fontSize="11" fontFamily="monospace" fontWeight="bold">
-              400 kV MAIN BUS 1: {telemetry.busbars['BUS-400-1']?.phaseVoltageR_KV.toFixed(1)} kV · {telemetry.gridFrequencyHz} Hz
-            </text>
-          </g>
-
-          {/* 400 kV Bus 2 with generous touch hit-line */}
-          <g
-            className="cursor-pointer group"
-            onClick={() => handleAssetClick('BUS-400-2')}
-          >
-            {/* Invisible large touch target line */}
-            <line x1="70" y1="120" x2="1140" y2="120" stroke="transparent" strokeWidth="32" pointerEvents="stroke" />
-            <line
-              x1="70"
-              y1="120"
-              x2="1140"
-              y2="120"
-              stroke={COLOR_400KV}
-              strokeWidth={selectedAssetId === 'BUS-400-2' ? '6' : '4'}
-              filter="url(#glow-400)"
-            />
-            <text x="80" y="137" fill="#f97316" fontSize="11" fontFamily="monospace" fontWeight="bold">
-              400 kV MAIN BUS 2: {telemetry.busbars['BUS-400-2']?.phaseVoltageR_KV.toFixed(1)} kV
-            </text>
-          </g>
-
-          {/* 400 kV Bus Coupler Bay 407 */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-407')}>
-            {/* Touch target padding */}
-            <rect x="1080" y="80" width="50" height="50" fill="transparent" pointerEvents="all" />
-            <line x1="1100" y1="85" x2="1100" y2="120" stroke={COLOR_400KV} strokeWidth="2.5" />
-            <rect
-              x="1092"
-              y="97"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-407']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-407' ? '2.5' : '1.5'}
-            />
-            <text x="1101" y="109" fill="#fff" fontSize="9" fontWeight="bold" textAnchor="middle" dominantBaseline="middle">
-              BC
-            </text>
-            <text x="1115" y="108" fill="#cbd5e1" fontSize="9" fontFamily="monospace">
-              CB-407 (Coupler)
-            </text>
-          </g>
-
-          {/* 125 MVAR Bus Reactor RE-401 */}
-          <g
-            className="cursor-pointer group"
-            onClick={() => handleAssetClick('RE-401')}
-          >
-            {/* Generous touch target */}
-            <rect x="110" y="80" width="60" height="180" fill="transparent" pointerEvents="all" />
-            <line x1="140" y1="85" x2="140" y2="170" stroke={COLOR_400KV} strokeWidth="2.5" />
-            {/* Reactor Breaker CB-406 */}
-            <rect
-              x="131"
-              y="110"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-406']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'RE-401' || selectedAssetId === 'CB-406' ? '2.5' : '1.5'}
-            />
-            {/* Reactor Coil Inductor Symbol */}
-            <circle cx="140" cy="180" r="10" fill="none" stroke="#f97316" strokeWidth="2" />
-            <circle cx="140" cy="195" r="10" fill="none" stroke="#f97316" strokeWidth="2" />
-            <line x1="140" y1="205" x2="140" y2="218" stroke="#f97316" strokeWidth="2" />
-            {/* Ground */}
-            <line x1="130" y1="218" x2="150" y2="218" stroke="#94a3b8" strokeWidth="2" />
-            <line x1="134" y1="222" x2="146" y2="222" stroke="#94a3b8" strokeWidth="1.5" />
-            <line x1="137" y1="225" x2="143" y2="225" stroke="#94a3b8" strokeWidth="1" />
-            <text x="140" y="240" fill="#f97316" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              RE-401 (125 MVAR)
-            </text>
-            <text x="140" y="253" fill="#38bdf8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              {telemetry.reactors['RE-401']?.reactivePowerMVAR.toFixed(1)} MVAR
-            </text>
-          </g>
-
-          {/* 400 kV Outgoing Feeders */}
-          {/* Feeder 1: VTPS Line (Bay 404) */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-404')}>
-            <rect x="850" y="10" width="60" height="80" fill="transparent" pointerEvents="all" />
-            <line x1="880" y1="85" x2="880" y2="30" stroke={COLOR_400KV} strokeWidth="2.5" />
-            <rect
-              x="871"
-              y="44"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-404']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-404' ? '2.5' : '1.5'}
-            />
-            {/* Outgoing Arrow */}
-            <polygon points="880,18 875,30 885,30" fill="#f97316" />
-            <text x="880" y="12" fill="#fdba74" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              VTPS Feeder 1
-            </text>
-            <text x="880" y="75" fill="#94a3b8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              CB-404 ({telemetry.breakers['CB-404']?.sf6PressureBar} bar)
-            </text>
-          </g>
-
-          {/* Feeder 2: Tallapalli Line (Bay 405) */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-405')}>
-            <rect x="970" y="10" width="60" height="80" fill="transparent" pointerEvents="all" />
-            <line x1="1000" y1="85" x2="1000" y2="30" stroke={COLOR_400KV} strokeWidth="2.5" />
-            <rect
-              x="991"
-              y="44"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-405']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-405' ? '2.5' : '1.5'}
-            />
-            {/* Outgoing Arrow */}
-            <polygon points="1000,18 995,30 1005,30" fill="#f97316" />
-            <text x="1000" y="12" fill="#fdba74" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              Tallapalli Feeder 2
-            </text>
-            <text x="1000" y="75" fill="#94a3b8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              CB-405
-            </text>
-          </g>
-
-          {/* ==================================================== */}
-          {/* 3 x 315 MVA POWER TRANSFORMERS (ICT-1, ICT-2, ICT-3) */}
-          {/* ==================================================== */}
-          {[
-            { id: 'ICT-01', cbHv: 'CB-401', cbLv: 'CB-201', x: 300, label: '315 MVA ICT-1' },
-            { id: 'ICT-02', cbHv: 'CB-402', cbLv: 'CB-202', x: 500, label: '315 MVA ICT-2' },
-            { id: 'ICT-03', cbHv: 'CB-403', cbLv: 'CB-203', x: 700, label: '315 MVA ICT-3' },
-          ].map((ict) => {
-            const ictData = telemetry.transformers[ict.id];
-            const cbHvData = telemetry.breakers[ict.cbHv];
-            const cbLvData = telemetry.breakers[ict.cbLv];
-            const isSelected = selectedAssetId === ict.id;
-            const isTripped = cbHvData?.state === 'OPEN';
+          {/* 33 kV Incomers (CB-331, CB-332) */}
+          {INCOMER_CONFIGS.map((inc, idx) => {
+            const x = incomerX[idx];
+            const brk = telemetry.breakers[inc.id];
+            const state = brk?.state || inc.defaultState;
+            const isClosed = state === 'CLOSED';
+            const lowerStroke = isClosed && bus33En ? COLOR_33KV : COLOR_DEAD;
 
             return (
-              <g key={ict.id}>
-                {/* Connection from 400 kV Bus to HV Breaker */}
+              <g key={inc.id} className="cursor-pointer" onClick={() => handleAssetClick(inc.id)}>
+                <rect x={x - 30} y="30" width="170" height="88" fill="transparent" pointerEvents="all" />
+                {/* Incoming 33 kV supply arrow */}
+                <line x1={x} y1="36" x2={x} y2="66" stroke={COLOR_33KV} strokeWidth="2.5" />
+                <polygon points={`${x},50 ${x - 5},39 ${x + 5},39`} fill={COLOR_33KV} />
+                <line x1={x} y1="84" x2={x} y2="125" stroke={lowerStroke} strokeWidth="2.5" />
+
+                {/* VCB Square */}
+                <rect
+                  x={x - 9}
+                  y="66"
+                  width="18"
+                  height="18"
+                  fill={getCbColor(state)}
+                  stroke="#fff"
+                  strokeWidth={selectedAssetId === inc.id ? '2.5' : '1.5'}
+                />
+
+                {/* Non-overlapping right-side labels */}
+                <text x={x + 16} y="46" fill="#fdba74" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  33 kV {inc.shortLabel}
+                </text>
+                <text x={x + 16} y="73" fill="#e2e8f0" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  {inc.id} · {state}
+                </text>
+                <text x={x + 16} y="87" fill="#94a3b8" fontSize="9.5" fontFamily="monospace">
+                  {brk ? brk.currentA.toFixed(0) : '0'} A (36 kV 1250 A)
+                </text>
+              </g>
+            );
+          })}
+
+          {/* 33 kV Single Main Bus (BUS-33) */}
+          <g className="cursor-pointer" onClick={() => handleAssetClick('BUS-33')}>
+            <line x1="90" y1="125" x2="1110" y2="125" stroke="transparent" strokeWidth="28" pointerEvents="stroke" />
+            <line
+              x1="90"
+              y1="125"
+              x2="1110"
+              y2="125"
+              stroke={bus33En ? COLOR_33KV : COLOR_DEAD}
+              strokeWidth={selectedAssetId === 'BUS-33' ? '6' : '4.5'}
+              filter={bus33En ? 'url(#glow-bus)' : undefined}
+            />
+            <text
+              x="95"
+              y="112"
+              fill={bus33En ? COLOR_33KV : COLOR_DEAD}
+              fontSize="11"
+              fontFamily="monospace"
+              fontWeight="bold"
+            >
+              BUS-33: {bus33En ? `${bus33.phaseVoltageR_KV.toFixed(1)} kV` : 'DEAD'} ·{' '}
+              {bus33En ? `${telemetry.gridFrequencyHz.toFixed(2)} Hz` : '0.00 Hz'}
+            </text>
+          </g>
+
+          {/* ==================================================== */}
+          {/* 2 x 8 MVA POWER TRANSFORMERS (PTR-01 & PTR-02)       */}
+          {/* ==================================================== */}
+          {TRANSFORMER_CONFIGS.map((tx, idx) => {
+            const x = ptrX[idx];
+            const ptr = telemetry.transformers[tx.id];
+            const cbHv = telemetry.breakers[tx.hvBreakerId];
+            const cbLv = telemetry.breakers[tx.lvBreakerId];
+            const hvState = cbHv?.state || 'CLOSED';
+            const lvState = cbLv?.state || 'CLOSED';
+            const ptrEnergized = Boolean(ptr?.energized);
+            const secEnergized = tx.lvBusSectionId === 'BUS-11A' ? bus11AEn : bus11BEn;
+            const loadPct = ptr ? Math.round((ptr.apparentPowerMVA / tx.ratedMVA) * 100) : 0;
+            const isSelected = selectedAssetId === tx.id;
+
+            return (
+              <g key={tx.id}>
+                {/* 33 kV drop from BUS-33 to HV VCB */}
                 <line
-                  x1={ict.x}
-                  y1="85"
-                  x2={ict.x}
-                  y2="175"
-                  stroke={isTripped ? COLOR_DEENERGIZED : COLOR_400KV}
+                  x1={x}
+                  y1="125"
+                  x2={x}
+                  y2="165"
+                  stroke={bus33En ? COLOR_33KV : COLOR_DEAD}
                   strokeWidth="2.5"
                 />
 
-                {/* Isolator DS */}
-                <circle cx={ict.x} cy="140" r="3" fill="#cbd5e1" />
-                <line x1={ict.x - 4} y1="137" x2={ict.x + 6} y2="143" stroke="#cbd5e1" strokeWidth="2" />
+                {/* HV Isolator */}
+                <circle cx={x} cy="146" r="2.5" fill="#cbd5e1" />
+                <line x1={x - 4} y1="143" x2={x + 5} y2="149" stroke="#cbd5e1" strokeWidth="1.8" />
 
-                {/* 400 kV Breaker with generous touch hit-box */}
-                <g className="cursor-pointer" onClick={() => handleAssetClick(ict.cbHv)}>
+                {/* HV Vacuum Breaker (CB-333 / CB-334) */}
+                <g className="cursor-pointer" onClick={() => handleAssetClick(tx.hvBreakerId)}>
+                  <rect x={x - 22} y="152" width="120" height="44" fill="transparent" pointerEvents="all" />
                   <rect
-                    x={ict.x - 22}
-                    y="152"
-                    width="44"
-                    height="44"
-                    fill="transparent"
-                    pointerEvents="all"
-                  />
-                  <rect
-                    x={ict.x - 9}
+                    x={x - 9}
                     y="165"
                     width="18"
                     height="18"
-                    fill={getCbColor(cbHvData?.state || 'CLOSED')}
+                    fill={getCbColor(hvState)}
                     stroke="#fff"
-                    strokeWidth={selectedAssetId === ict.cbHv ? '2.5' : '1.5'}
+                    strokeWidth={selectedAssetId === tx.hvBreakerId ? '2.5' : '1.5'}
                   />
-                  <text
-                    x={ict.x + 14}
-                    y="178"
-                    fill="#cbd5e1"
-                    fontSize="9"
-                    fontFamily="monospace"
-                  >
-                    {ict.cbHv}
+                  <text x={x + 15} y="177" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace" fontWeight="bold">
+                    {tx.hvBreakerId} ({hvState})
                   </text>
                 </g>
 
-                {/* Line from HV Breaker to Transformer */}
+                {/* Wire HV VCB -> Transformer Primary */}
                 <line
-                  x1={ict.x}
+                  x1={x}
                   y1="183"
-                  x2={ict.x}
-                  y2="245"
-                  stroke={isTripped ? COLOR_DEENERGIZED : COLOR_400KV}
+                  x2={x}
+                  y2="213"
+                  stroke={ptrEnergized ? COLOR_33KV : COLOR_DEAD}
                   strokeWidth="2.5"
                 />
 
-                {/* Transformer 2-Winding / Auto-transformer Symbology */}
-                <g
-                  className="cursor-pointer group"
-                  onClick={() => handleAssetClick(ict.id)}
-                >
-                  {/* Invisible expanded touch hit target around entire transformer */}
-                  <rect
-                    x={ict.x - 75}
-                    y="240"
-                    width="150"
-                    height="125"
-                    fill="transparent"
-                    pointerEvents="all"
-                  />
-
-                  {/* Selection Highlight Ring */}
+                {/* Transformer Dual-Winding Symbol (No Tertiary) */}
+                <g className="cursor-pointer" onClick={() => handleAssetClick(tx.id)}>
+                  <rect x={x - 30} y="208" width="245" height="75" fill="transparent" pointerEvents="all" />
                   {isSelected && (
-                    <circle cx={ict.x} cy="275" r="36" fill="rgba(16, 185, 129, 0.2)" stroke="#10b981" strokeWidth="2" />
+                    <circle cx={x} cy="244" r="34" fill="rgba(16, 185, 129, 0.18)" stroke="#10b981" strokeWidth="2" />
                   )}
 
-                  {/* Primary 400 kV Winding Circle */}
+                  {/* HV Winding (33 kV) */}
                   <circle
-                    cx={ict.x}
-                    cy="265"
-                    r="20"
+                    cx={x}
+                    cy="232"
+                    r="19"
                     fill="#1e293b"
-                    stroke={isTripped ? COLOR_DEENERGIZED : COLOR_400KV}
+                    stroke={ptrEnergized ? COLOR_33KV : COLOR_DEAD}
                     strokeWidth="3"
                   />
-                  {/* Secondary 220 kV Winding Circle */}
+                  {/* LV Winding (11 kV) */}
                   <circle
-                    cx={ict.x}
-                    cy="285"
-                    r="20"
+                    cx={x}
+                    cy="256"
+                    r="19"
                     fill="#1e293b"
-                    stroke={isTripped ? COLOR_DEENERGIZED : COLOR_220KV}
+                    stroke={ptrEnergized ? COLOR_11KV : COLOR_DEAD}
                     strokeWidth="3"
                   />
 
-                  {/* Rating & Identity Label */}
+                  {/* Telemetry card placed neatly to the RIGHT so no wire crosses text */}
                   <rect
-                    x={ict.x - 70}
-                    y="312"
-                    width="140"
-                    height="45"
-                    rx="4"
+                    x={x + 28}
+                    y="212"
+                    width="202"
+                    height="64"
+                    rx="5"
                     fill="#0f172a"
-                    stroke={isSelected ? '#10b981' : '#334155'}
+                    stroke={isSelected ? '#10b981' : ptr && ptr.windingHotSpotTempC > SUBSTATION_INFO.windingHotSpotAlarmC ? '#f43f5e' : '#334155'}
                     strokeWidth="1.5"
                   />
-                  <text
-                    x={ict.x}
-                    y="325"
-                    fill="#fff"
-                    fontSize="10"
-                    fontFamily="monospace"
-                    fontWeight="bold"
-                    textAnchor="middle"
-                  >
-                    {ict.label}
+                  <text x={x + 38} y="228" fill="#ffffff" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                    {tx.id} ({tx.ratedMVA} MVA {tx.vectorGroup})
+                  </text>
+                  <text x={x + 38} y="243" fill="#38bdf8" fontSize="9.5" fontFamily="monospace">
+                    {ptr ? `${ptr.activePowerMW.toFixed(1)} MW · ${ptr.apparentPowerMVA.toFixed(2)} MVA (${loadPct}%)` : '0 MW'}
                   </text>
                   <text
-                    x={ict.x}
-                    y="338"
-                    fill="#38bdf8"
-                    fontSize="9"
+                    x={x + 38}
+                    y="258"
+                    fill={ptr && ptr.windingHotSpotTempC > SUBSTATION_INFO.windingHotSpotAlarmC ? '#fb7185' : '#fbbf24'}
+                    fontSize="9.5"
                     fontFamily="monospace"
-                    textAnchor="middle"
                   >
-                    {ictData ? `${ictData.activePowerMW} MW · ${ictData.apparentPowerMVA} MVA` : '0 MW'}
+                    {ptr
+                      ? `WTI ${ptr.windingHotSpotTempC.toFixed(1)}°C · ${ptr.coolingStage} · Tap #${ptr.tapPosition}`
+                      : '--'}
                   </text>
-                  <text
-                    x={ict.x}
-                    y="350"
-                    fill={ictData && ictData.windingHotSpotTempC > 95 ? '#f43f5e' : '#fbbf24'}
-                    fontSize="9"
-                    fontFamily="monospace"
-                    textAnchor="middle"
-                  >
-                    {ictData ? `Wdg: ${ictData.windingHotSpotTempC}°C · Tap ${ictData.tapPosition}` : '--'}
+                  <text x={x + 38} y="270" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
+                    {ptr ? `${ptr.hvCurrentA.toFixed(0)} A (33kV) / ${ptr.lvCurrentA.toFixed(0)} A (11kV)` : '--'}
                   </text>
                 </g>
 
-                {/* Line from Transformer to LV Breaker */}
+                {/* Wire Transformer Secondary -> LV VCB */}
                 <line
-                  x1={ict.x}
-                  y1="305"
-                  x2={ict.x}
-                  y2="370"
-                  stroke={isTripped ? COLOR_DEENERGIZED : COLOR_220KV}
+                  x1={x}
+                  y1="275"
+                  x2={x}
+                  y2="316"
+                  stroke={ptrEnergized ? COLOR_11KV : COLOR_DEAD}
                   strokeWidth="2.5"
                 />
 
-                {/* 220 kV Breaker with generous touch hit-box */}
-                <g className="cursor-pointer" onClick={() => handleAssetClick(ict.cbLv)}>
+                {/* LV Vacuum Breaker (CB-111 / CB-112) */}
+                <g className="cursor-pointer" onClick={() => handleAssetClick(tx.lvBreakerId)}>
+                  <rect x={x - 22} y="303" width="120" height="44" fill="transparent" pointerEvents="all" />
                   <rect
-                    x={ict.x - 22}
-                    y="357"
-                    width="44"
-                    height="44"
-                    fill="transparent"
-                    pointerEvents="all"
-                  />
-                  <rect
-                    x={ict.x - 9}
-                    y="370"
+                    x={x - 9}
+                    y="316"
                     width="18"
                     height="18"
-                    fill={getCbColor(cbLvData?.state || 'CLOSED')}
+                    fill={getCbColor(lvState)}
                     stroke="#fff"
-                    strokeWidth={selectedAssetId === ict.cbLv ? '2.5' : '1.5'}
+                    strokeWidth={selectedAssetId === tx.lvBreakerId ? '2.5' : '1.5'}
                   />
-                  <text
-                    x={ict.x + 14}
-                    y="382"
-                    fill="#cbd5e1"
-                    fontSize="9"
-                    fontFamily="monospace"
-                  >
-                    {ict.cbLv}
+                  <text x={x + 15} y="328" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace" fontWeight="bold">
+                    {tx.lvBreakerId} ({lvState})
                   </text>
                 </g>
 
-                {/* Line from LV Breaker to 220 kV Bus */}
+                {/* Wire LV VCB -> 11 kV Bus Section */}
                 <line
-                  x1={ict.x}
-                  y1="388"
-                  x2={ict.x}
-                  y2="465"
-                  stroke={isTripped ? COLOR_DEENERGIZED : COLOR_220KV}
+                  x1={x}
+                  y1="334"
+                  x2={x}
+                  y2="385"
+                  stroke={secEnergized ? COLOR_11KV : COLOR_DEAD}
                   strokeWidth="2.5"
                 />
               </g>
@@ -635,146 +511,291 @@ export const SingleLineDiagram: React.FC<SLDProps> = ({
           })}
 
           {/* ==================================================== */}
-          {/* 220 kV SECTION                                       */}
+          {/* 11 kV SPLIT BUS (BUS-11A, CB-110 COUPLER, BUS-11B)   */}
           {/* ==================================================== */}
-          <text x="50" y="440" fill="#06b6d4" fontSize="14" fontWeight="bold" fontFamily="monospace">
-            220 kV MAIN SWITCHYARD (NOMINAL 220 kV)
-          </text>
-
-          {/* 220 kV Bus 1 with generous touch hit-line */}
-          <g
-            className="cursor-pointer group"
-            onClick={() => handleAssetClick('BUS-220-1')}
-          >
-            <line x1="70" y1="465" x2="1140" y2="465" stroke="transparent" strokeWidth="32" pointerEvents="stroke" />
+          {/* Section A: BUS-11A */}
+          <g className="cursor-pointer" onClick={() => handleAssetClick('BUS-11A')}>
+            <line x1="60" y1="385" x2="555" y2="385" stroke="transparent" strokeWidth="28" pointerEvents="stroke" />
             <line
-              x1="70"
-              y1="465"
-              x2="1140"
-              y2="465"
-              stroke={COLOR_220KV}
-              strokeWidth={selectedAssetId === 'BUS-220-1' ? '6' : '4'}
-              filter="url(#glow-400)"
+              x1="60"
+              y1="385"
+              x2="555"
+              y2="385"
+              stroke={bus11AEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth={selectedAssetId === 'BUS-11A' ? '6' : '4.5'}
+              filter={bus11AEn ? 'url(#glow-bus)' : undefined}
             />
-            <text x="80" y="458" fill="#06b6d4" fontSize="11" fontFamily="monospace" fontWeight="bold">
-              220 kV MAIN BUS 1: {telemetry.busbars['BUS-220-1']?.phaseVoltageR_KV.toFixed(1)} kV
+            <text
+              x="65"
+              y="371"
+              fill={bus11AEn ? COLOR_11KV : COLOR_DEAD}
+              fontSize="11"
+              fontFamily="monospace"
+              fontWeight="bold"
+            >
+              BUS-11A: {bus11AEn ? `${bus11A.phaseVoltageR_KV.toFixed(2)} kV` : 'DEAD'}
             </text>
           </g>
 
-          {/* 220 kV Bus 2 with generous touch hit-line */}
-          <g
-            className="cursor-pointer group"
-            onClick={() => handleAssetClick('BUS-220-2')}
-          >
-            <line x1="70" y1="500" x2="1140" y2="500" stroke="transparent" strokeWidth="32" pointerEvents="stroke" />
+          {/* 11 kV Bus Coupler CB-110 */}
+          <g className="cursor-pointer" onClick={() => handleAssetClick(BUS_COUPLER_CONFIG.id)}>
+            <rect x="555" y="348" width="90" height="58" fill="transparent" pointerEvents="all" />
             <line
-              x1="70"
-              y1="500"
-              x2="1140"
-              y2="500"
-              stroke={COLOR_220KV}
-              strokeWidth={selectedAssetId === 'BUS-220-2' ? '6' : '4'}
-              filter="url(#glow-400)"
+              x1="555"
+              y1="385"
+              x2="591"
+              y2="385"
+              stroke={bus11AEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth="3"
             />
-            <text x="80" y="515" fill="#06b6d4" fontSize="11" fontFamily="monospace" fontWeight="bold">
-              220 kV MAIN BUS 2: {telemetry.busbars['BUS-220-2']?.phaseVoltageR_KV.toFixed(1)} kV
-            </text>
-          </g>
-
-          {/* 220 kV Bus Coupler Bay 207 */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-207')}>
-            <rect x="1080" y="460" width="50" height="50" fill="transparent" pointerEvents="all" />
-            <line x1="1100" y1="465" x2="1100" y2="500" stroke={COLOR_220KV} strokeWidth="2.5" />
+            <line
+              x1="609"
+              y1="385"
+              x2="645"
+              y2="385"
+              stroke={bus11BEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth="3"
+            />
             <rect
-              x="1092"
-              y="477"
+              x="591"
+              y="376"
               width="18"
               height="18"
-              fill={getCbColor(telemetry.breakers['CB-207']?.state || 'CLOSED')}
+              fill={getCbColor(cb110State)}
               stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-207' ? '2.5' : '1.5'}
+              strokeWidth={selectedAssetId === BUS_COUPLER_CONFIG.id ? '2.5' : '1.5'}
             />
-            <text x="1101" y="489" fill="#fff" fontSize="9" fontWeight="bold" textAnchor="middle" dominantBaseline="middle">
+            <text x="600" y="386" fill="#fff" fontSize="8" fontWeight="bold" textAnchor="middle" dominantBaseline="middle">
               BC
             </text>
-            <text x="1115" y="488" fill="#cbd5e1" fontSize="9" fontFamily="monospace">
-              CB-207 (Coupler)
+            <text x="600" y="365" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
+              {BUS_COUPLER_CONFIG.id} ({cb110State})
             </text>
           </g>
 
-          {/* 220 kV Outgoing Feeder Bays */}
-          {/* Feeder 1: Perecherla (Bay 204) */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-204')}>
-            <rect x="850" y="490" width="60" height="105" fill="transparent" pointerEvents="all" />
-            <line x1="880" y1="465" x2="880" y2="560" stroke={COLOR_220KV} strokeWidth="2.5" />
-            <rect
-              x="871"
-              y="519"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-204']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-204' ? '2.5' : '1.5'}
+          {/* Section B: BUS-11B */}
+          <g className="cursor-pointer" onClick={() => handleAssetClick('BUS-11B')}>
+            <line x1="645" y1="385" x2="1140" y2="385" stroke="transparent" strokeWidth="28" pointerEvents="stroke" />
+            <line
+              x1="645"
+              y1="385"
+              x2="1140"
+              y2="385"
+              stroke={bus11BEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth={selectedAssetId === 'BUS-11B' ? '6' : '4.5'}
+              filter={bus11BEn ? 'url(#glow-bus)' : undefined}
             />
-            <polygon points="880,575 875,560 885,560" fill="#06b6d4" />
-            <text x="880" y="590" fill="#a5f3fc" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              Perecherla 220 kV
-            </text>
-            <text x="880" y="510" fill="#94a3b8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              CB-204 ({telemetry.breakers['CB-204']?.currentA.toFixed(0)} A)
+            <text
+              x="1135"
+              y="371"
+              fill={bus11BEn ? COLOR_11KV : COLOR_DEAD}
+              fontSize="11"
+              fontFamily="monospace"
+              fontWeight="bold"
+              textAnchor="end"
+            >
+              BUS-11B: {bus11BEn ? `${bus11B.phaseVoltageR_KV.toFixed(2)} kV` : 'DEAD'}
             </text>
           </g>
 
-          {/* Feeder 2: Chilakaluripet (Bay 205) */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-205')}>
-            <rect x="970" y="490" width="60" height="105" fill="transparent" pointerEvents="all" />
-            <line x1="1000" y1="465" x2="1000" y2="560" stroke={COLOR_220KV} strokeWidth="2.5" />
-            <rect
-              x="991"
-              y="519"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-205']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-205' ? '2.5' : '1.5'}
+          {/* ==================================================== */}
+          {/* STATION AUXILIARY TRANSFORMER (100 kVA, 11/0.433 kV) */}
+          {/* ==================================================== */}
+          <g
+            className="cursor-pointer"
+            onClick={() => handleAssetClick(STATION_TRANSFORMER_CONFIG.id)}
+          >
+            <rect x="45" y="385" width="90" height="190" fill="transparent" pointerEvents="all" />
+            <line
+              x1="90"
+              y1="385"
+              x2="90"
+              y2="452"
+              stroke={bus11AEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth="2"
             />
-            <polygon points="1000,575 995,560 1005,560" fill="#06b6d4" />
-            <text x="1000" y="590" fill="#a5f3fc" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              Chilakaluripet 220 kV
+            <circle
+              cx="90"
+              cy="463"
+              r="11"
+              fill="#1e293b"
+              stroke={bus11AEn ? COLOR_11KV : COLOR_DEAD}
+              strokeWidth="2"
+            />
+            <circle
+              cx="90"
+              cy="478"
+              r="11"
+              fill="#1e293b"
+              stroke={bus11AEn ? '#10b981' : COLOR_DEAD}
+              strokeWidth="2"
+            />
+            <line
+              x1="90"
+              y1="489"
+              x2="90"
+              y2="512"
+              stroke={bus11AEn ? '#10b981' : COLOR_DEAD}
+              strokeWidth="2"
+            />
+            <text x="90" y="528" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
+              {STATION_TRANSFORMER_CONFIG.id}
             </text>
-            <text x="1000" y="510" fill="#94a3b8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              CB-205
+            <text x="90" y="542" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" textAnchor="middle">
+              100 kVA
+            </text>
+            <text x="90" y="555" fill={bus11AEn ? '#34d399' : COLOR_DEAD} fontSize="8.5" fontFamily="monospace" textAnchor="middle">
+              {bus11AEn ? '433 V AC' : 'DEAD'}
             </text>
           </g>
 
-          {/* Feeder 3: Nadikudi (Bay 206) */}
-          <g className="cursor-pointer" onClick={() => handleAssetClick('CB-206')}>
-            <rect x="110" y="490" width="60" height="105" fill="transparent" pointerEvents="all" />
-            <line x1="140" y1="465" x2="140" y2="560" stroke={COLOR_220KV} strokeWidth="2.5" />
-            <rect
-              x="131"
-              y="519"
-              width="18"
-              height="18"
-              fill={getCbColor(telemetry.breakers['CB-206']?.state || 'CLOSED')}
-              stroke="#fff"
-              strokeWidth={selectedAssetId === 'CB-206' ? '2.5' : '1.5'}
-            />
-            <polygon points="140,575 135,560 145,560" fill="#06b6d4" />
-            <text x="140" y="590" fill="#a5f3fc" fontSize="10" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
-              Nadikudi 220 kV
-            </text>
-            <text x="140" y="510" fill="#94a3b8" fontSize="9" fontFamily="monospace" textAnchor="middle">
-              CB-206
-            </text>
-          </g>
+          {/* ==================================================== */}
+          {/* 11 kV OUTGOING FEEDERS (F1 - F6)                     */}
+          {/* ==================================================== */}
+          {FEEDER_CONFIGS.map((cfg, idx) => {
+            const x = idx < 3 ? sectionAFeederX[idx] : sectionBFeederX[idx - 3];
+            const busEn = cfg.busSectionId === 'BUS-11A' ? bus11AEn : bus11BEn;
+            const brkState = telemetry.breakers[cfg.breakerId]?.state || 'CLOSED';
+            const fData = telemetry.feeders[cfg.id];
+            const lineLive = Boolean(fData?.energized);
+            const shortTitle = cfg.category === 'Hospital & Water Works' ? 'Hospital & Water' : cfg.category;
+
+            return (
+              <g
+                key={cfg.id}
+                className="cursor-pointer"
+                onClick={() => handleAssetClick(cfg.breakerId)}
+              >
+                <rect x={x - 42} y="385" width="84" height="220" fill="transparent" pointerEvents="all" />
+                {/* Upper line bus -> VCB */}
+                <line
+                  x1={x}
+                  y1="385"
+                  x2={x}
+                  y2="435"
+                  stroke={busEn ? COLOR_11KV : COLOR_DEAD}
+                  strokeWidth="2.2"
+                />
+                {/* VCB Square */}
+                <rect
+                  x={x - 9}
+                  y="435"
+                  width="18"
+                  height="18"
+                  fill={getCbColor(brkState)}
+                  stroke="#fff"
+                  strokeWidth={selectedAssetId === cfg.breakerId ? '2.5' : '1.5'}
+                />
+                <text x={x + 13} y="447" fill="#cbd5e1" fontSize="9" fontFamily="monospace">
+                  {cfg.breakerId}
+                </text>
+
+                {/* Lower line VCB -> Outgoing Arrow */}
+                <line
+                  x1={x}
+                  y1="453"
+                  x2={x}
+                  y2="526"
+                  stroke={lineLive ? COLOR_11KV : COLOR_DEAD}
+                  strokeWidth="2.2"
+                />
+                <polygon
+                  points={`${x},538 ${x - 5},525 ${x + 5},525`}
+                  fill={lineLive ? COLOR_11KV : COLOR_DEAD}
+                />
+
+                {/* Feeder Labels (clean vertical spacing) */}
+                <text
+                  x={x}
+                  y="556"
+                  fill={lineLive ? '#e2e8f0' : '#94a3b8'}
+                  fontSize="10"
+                  fontFamily="monospace"
+                  fontWeight="bold"
+                  textAnchor="middle"
+                >
+                  {cfg.id}
+                </text>
+                <text x={x} y="570" fill="#a5f3fc" fontSize="9" fontFamily="sans-serif" textAnchor="middle">
+                  {shortTitle}
+                </text>
+                <text
+                  x={x}
+                  y="586"
+                  fill={lineLive ? '#38bdf8' : '#64748b'}
+                  fontSize="9.5"
+                  fontFamily="monospace"
+                  fontWeight="bold"
+                  textAnchor="middle"
+                >
+                  {fData ? `${fData.activePowerMW.toFixed(1)} MW` : '0.0 MW'}
+                </text>
+                <text
+                  x={x}
+                  y="600"
+                  fill={lineLive ? '#94a3b8' : '#64748b'}
+                  fontSize="9"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  {fData ? `${fData.currentA.toFixed(0)} A` : '0 A'}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* ==================================================== */}
+          {/* 11 kV CAPACITOR BANKS (CAP-01, CAP-02)               */}
+          {/* ==================================================== */}
+          {CAPACITOR_CONFIGS.map((cap, idx) => {
+            const x = capX[idx];
+            const busEn = cap.busSectionId === 'BUS-11A' ? bus11AEn : bus11BEn;
+            const capData = telemetry.capacitors[cap.id];
+            const strokeCol = busEn ? COLOR_11KV : COLOR_DEAD;
+
+            return (
+              <g
+                key={cap.id}
+                className="cursor-pointer"
+                onClick={() => handleAssetClick(cap.id)}
+              >
+                <rect x={x - 38} y="385" width="76" height="190" fill="transparent" pointerEvents="all" />
+                <line x1={x} y1="385" x2={x} y2="462" stroke={strokeCol} strokeWidth="2.2" />
+                {/* IEC Capacitor Plates Symbol */}
+                <line x1={x - 14} y1="462" x2={x + 14} y2="462" stroke={strokeCol} strokeWidth="2.5" />
+                <line x1={x - 14} y1="471" x2={x + 14} y2="471" stroke={strokeCol} strokeWidth="2.5" />
+                <line x1={x} y1="471" x2={x} y2="492" stroke={strokeCol} strokeWidth="2" />
+                {/* Earth Symbol */}
+                <line x1={x - 10} y1="492" x2={x + 10} y2="492" stroke="#94a3b8" strokeWidth="2" />
+                <line x1={x - 6} y1="496" x2={x + 6} y2="496" stroke="#94a3b8" strokeWidth="1.5" />
+                <line x1={x - 3} y1="500" x2={x + 3} y2="500" stroke="#94a3b8" strokeWidth="1" />
+
+                <text x={x} y="520" fill="#e2e8f0" fontSize="9.5" fontFamily="monospace" fontWeight="bold" textAnchor="middle">
+                  {cap.id}
+                </text>
+                <text x={x} y="534" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" textAnchor="middle">
+                  {cap.ratedMVAR} MVAR
+                </text>
+                <text
+                  x={x}
+                  y="548"
+                  fill={capData?.energized ? '#38bdf8' : COLOR_DEAD}
+                  fontSize="8.5"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  {capData?.energized ? `${capData.reactivePowerMVAR.toFixed(2)} MVAR` : 'DEAD'}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       </div>
 
       {/* Floating Instructions Bottom Pill */}
       <div className="absolute bottom-3 left-3 right-3 sm:right-auto bg-slate-900/95 border border-slate-700/80 px-3 py-2 rounded-lg text-[11px] text-slate-300 flex items-center gap-2 pointer-events-none shadow-xl max-w-md">
         <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-        <span className="hidden sm:inline">Click any Transformer, Breaker, or Busbar to open engineering inspector</span>
+        <span className="hidden sm:inline">Click any Transformer, Breaker, Busbar, or Capacitor Bank to inspect</span>
         <span className="sm:hidden">1-finger drag · 2-finger pinch zoom · Tap element to inspect</span>
       </div>
     </div>

@@ -1,16 +1,18 @@
 /**
- * SAT-TWIN: Domain Types for Sattenapalli 400/220 kV Substation (APTRANSCO)
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Domain types prepared for APEPDCL · IIT Madras (Provisional Reference Model)
  */
 
-export type VoltageLevel = '400kV' | '220kV' | '33kV';
+export type VoltageLevel = '33kV' | '11kV';
 
-export type AssetType = 
+export type AssetType =
   | 'POWER_TRANSFORMER'
+  | 'STATION_TRANSFORMER'
   | 'CIRCUIT_BREAKER'
   | 'DISCONNECTOR'
   | 'EARTHING_SWITCH'
   | 'BUSBAR'
-  | 'SHUNT_REACTOR'
+  | 'CAPACITOR_BANK'
   | 'CURRENT_TRANSFORMER'
   | 'VOLTAGE_TRANSFORMER'
   | 'SURGE_ARRESTER';
@@ -42,7 +44,6 @@ export interface MeasurementReading {
 export interface TransformerTelemetry {
   hvVoltageKV: number;
   lvVoltageKV: number;
-  tertiaryVoltageKV: number;
   hvCurrentA: number;
   lvCurrentA: number;
   activePowerMW: number;
@@ -54,8 +55,9 @@ export interface TransformerTelemetry {
   ambientTempC: number;
   tapPosition: number;
   maxTap: number;
-  coolingStage: 'ONAN' | 'ONAF1' | 'ONAF2' | 'OFAF';
+  coolingStage: 'ONAN' | 'ONAF';
   oilLevelPercent: number;
+  energized: boolean;
   dga: {
     hydrogenH2: number;      // ppm
     methaneCH4: number;       // ppm
@@ -66,18 +68,17 @@ export interface TransformerTelemetry {
     carbonDioxideCO2: number; // ppm
     totalCombustibleGas: number; // ppm
     duvalDiagnosis: string;
+    duvalZone: string;
   };
   healthIndexScore: number; // 0-100
 }
 
 export interface BreakerTelemetry {
   state: BreakerState;
-  sf6PressureBar: number;
-  sf6PressureNominalBar: number;
-  operatingCounter: number;
+  contactWearPercent: number; // Vacuum interrupter contact erosion % (0-100)
   springCharged: boolean;
-  tripCoil1Healthy: boolean;
-  tripCoil2Healthy: boolean;
+  tripCoilHealthy: boolean;
+  operatingCounter: number;
   currentA: number;
   accumulatedDutyKA2s: number;
   closingTimeMs: number;
@@ -100,24 +101,48 @@ export interface BusbarTelemetry {
   energized: boolean;
 }
 
-export interface ReactorTelemetry {
+export interface CapacitorBankTelemetry {
+  ratedMVAR: number;
   reactivePowerMVAR: number;
   voltageKV: number;
   currentA: number;
+  energized: boolean;
+  stagesOnline: number;
+}
+
+export interface FeederTelemetry {
+  feederId: string;
+  name: string;
+  category: string;
+  breakerId: string;
+  busSectionId: string;
+  activePowerMW: number;
+  reactivePowerMVAR: number;
+  apparentPowerMVA: number;
+  currentA: number;
+  powerFactor: number;
+  energized: boolean;
+}
+
+export interface StationTransformerTelemetry {
+  hvVoltageKV: number;
+  lvVoltageV: number;
+  apparentPowerKVA: number;
+  activePowerKW: number;
   oilTempC: number;
-  vibrationMmS: number;
+  energized: boolean;
 }
 
 export interface SubstationAsset {
-  id: string; // e.g. "ICT-01", "CB-401", "DS-401A"
+  id: string; // e.g. "PTR-01", "CB-331", "CAP-01"
   name: string;
   bayId: string;
   bayName: string;
   voltageLevel: VoltageLevel;
   type: AssetType;
-  isProvisional: boolean; // Flagged if unverified from field drawings
+  isProvisional: boolean;
   manufacturer?: string;
-  commissioningYear?: number;
+  commissioningYear?: string;
   ratingSpecification: string;
   position3D: [number, number, number]; // [x, y, z] in switchyard 3D coordinate space
   rotation3D?: [number, number, number];
@@ -129,7 +154,7 @@ export interface SubstationBay {
   id: string;
   name: string;
   voltageLevel: VoltageLevel;
-  bayType: 'TRANSFORMER' | 'LINE' | 'BUS_COUPLER' | 'REACTOR' | 'BUS_SECTION';
+  bayType: 'INCOMER' | 'TRANSFORMER' | 'FEEDER' | 'BUS_COUPLER' | 'CAPACITOR_BANK' | 'STATION_SERVICE';
   associatedLineOrUnit: string;
   assetIds: string[];
   isProvisional: boolean;
@@ -162,7 +187,8 @@ export interface SimulationFaultScenario {
   id: string;
   title: string;
   description: string;
-  category: 'THERMAL' | 'ELECTRICAL' | 'GAS_LEAK' | 'COMMUNICATION' | 'NORMAL';
+  category: 'THERMAL' | 'ELECTRICAL' | 'DGA' | 'COMMUNICATION' | 'NORMAL';
+  timeCompressed?: boolean;
   active: boolean;
 }
 

@@ -1,13 +1,13 @@
 /**
- * SAT-TWIN: Provisional Site Verification Ledger
- * Tracks every assumption made in the digital image prototype vs real-world APTRANSCO site facts.
- * Fulfills Definition of Done section 11 requirements.
+ * 33/11 kV Distribution Substation Digital Image (REF-01)
+ * Provisional Site Verification Ledger
+ * Tracks provisional reference assumptions vs field survey verification for APEPDCL.
  */
 
 import React, { useState } from 'react';
 import { ProvisionalVerificationItem } from '../types/substation';
-import { INITIAL_VERIFICATION_CHECKLIST } from '../config/siteData';
-import { FileCheck2, AlertCircle, CheckCircle, Clock, Plus, Edit } from 'lucide-react';
+import { INITIAL_VERIFICATION_CHECKLIST, SUBSTATION_INFO } from '../config/siteData';
+import { FileCheck2, AlertCircle, CheckCircle, Clock, Plus } from 'lucide-react';
 
 export const SiteVerificationLog: React.FC = () => {
   const [items, setItems] = useState<ProvisionalVerificationItem[]>(INITIAL_VERIFICATION_CHECKLIST);
@@ -63,7 +63,7 @@ export const SiteVerificationLog: React.FC = () => {
       case 'CONFIRMED':
         return (
           <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-950/80 border border-emerald-600 px-2 py-0.5 rounded text-[10px] font-mono">
-            <CheckCircle className="w-3 h-3 text-emerald-400" /> CONFIRMED WITH UTILITY
+            <CheckCircle className="w-3 h-3 text-emerald-400" /> CONFIRMED WITH APEPDCL
           </span>
         );
       case 'DISCREPANCY_FLAGGED':
@@ -86,10 +86,10 @@ export const SiteVerificationLog: React.FC = () => {
             </div>
             <div>
               <h3 className="text-sm font-bold text-white tracking-tight">
-                Sattenapalli 400/220 kV Site Verification Ledger
+                {SUBSTATION_INFO.name} ({SUBSTATION_INFO.publicIdentifier}) · Site Verification Ledger
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Explicit record of provisional assumptions vs. verified engineering documentation from APTRANSCO.
+                Provisional assumptions in src/config/siteData.ts tracked for verification against APEPDCL pilot substation drawings.
               </p>
             </div>
           </div>
@@ -103,7 +103,7 @@ export const SiteVerificationLog: React.FC = () => {
         </div>
       </div>
 
-      {/* Verification Ledger Table with touch-scrolling */}
+      {/* Verification Ledger Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow">
         <div className="w-full overflow-x-auto touch-scroll">
           <table className="w-full text-left border-collapse text-xs min-w-[700px]">
@@ -111,8 +111,8 @@ export const SiteVerificationLog: React.FC = () => {
               <tr className="bg-slate-950 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
                 <th className="p-3">Ref ID</th>
                 <th className="p-3">Substation Element / Parameter</th>
-                <th className="p-3">Provisional Assumption in Prototype</th>
-                <th className="p-3">Site Verification Required from APTRANSCO</th>
+                <th className="p-3">Provisional Assumption in Reference Model</th>
+                <th className="p-3">Field Verification Required (APEPDCL)</th>
                 <th className="p-3">Status</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
@@ -140,11 +140,10 @@ export const SiteVerificationLog: React.FC = () => {
         </div>
       </div>
 
-      {/* Add Modal (Mobile bottom-sheet) */}
+      {/* Add Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in duration-150">
           <div className="bg-slate-900 border-t sm:border border-slate-700 rounded-t-2xl sm:rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col p-4 sm:p-5 space-y-4 shadow-2xl overflow-y-auto touch-scroll text-xs">
-            {/* Drag Handle Indicator */}
             <div className="sm:hidden -mt-2 pb-1 flex justify-center">
               <div className="w-12 h-1.5 bg-slate-700 rounded-full" />
             </div>
@@ -169,31 +168,31 @@ export const SiteVerificationLog: React.FC = () => {
                   value={newItemText}
                   onChange={(e) => setNewItemText(e.target.value)}
                   className="min-h-[44px] w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
-                  placeholder="e.g. 33 kV Tertiary Station Transformer arrangement"
+                  placeholder="e.g. 11 kV Feeder Overcurrent & Earth Fault Relay Pickup"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">Provisional Prototype Assumption:</label>
+                <label className="block text-slate-400 mb-1 font-medium">Provisional Reference Assumption:</label>
                 <textarea
                   required
                   rows={2}
                   value={newAssumption}
                   onChange={(e) => setNewAssumption(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
-                  placeholder="e.g. Assumed two 5 MVA 33/0.415 kV station auxiliary transformers"
+                  placeholder="e.g. Assumed 12 kV, 800 A VCBs with numerical 50/51 & 50N/51N relays"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">Verification Required from APTRANSCO Field:</label>
+                <label className="block text-slate-400 mb-1 font-medium">Verification Required from APEPDCL Field:</label>
                 <textarea
                   required
                   rows={2}
                   value={newNeeded}
                   onChange={(e) => setNewNeeded(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:border-emerald-500 focus:outline-none"
-                  placeholder="e.g. Inspect auxiliary switchgear room at Sattenapalli CRB"
+                  placeholder="e.g. Obtain relay setting schedule and CT ratios at pilot substation"
                 />
               </div>
 

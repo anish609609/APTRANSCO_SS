@@ -1,6 +1,6 @@
 {
-  "name": "SAT-TWIN: Sattenapalli 400/220 kV Substation Digital Image",
-  "description": "Operational digital image for APTRANSCO Sattenapalli 400/220 kV Transmission Substation featuring interactive 3D switchyard, single-line diagram, real-time telemetry simulator, and asset health monitoring.",
+  "name": "REF-01: 33/11 kV Distribution Substation (Reference Model) Digital Image",
+  "description": "Operational digital image reference model for an unmanned 33/11 kV Distribution Substation (REF-01), prepared for APEPDCL · IIT Madras, featuring an interactive 3D switchyard, single-line diagram, simulated telemetry engine, and asset condition monitoring.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
